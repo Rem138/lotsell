@@ -1,0 +1,102 @@
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --sidebar-w: 244px;
+  --topbar-h: 64px;
+  --dock-h: 64px;
+}
+
+/* Светлая минималистичная тема */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F6F6F5;
+  --bg-subtle: #EDEDEB;
+  --surface: #FFFFFF;
+  --surface-elevated: #F2F2F0;
+  --surface-hover: #EAEAE7;
+
+  --text: #101012;
+  --text-2: #5A5A63;
+  --text-3: #8D8D96;
+
+  --border: rgba(16, 16, 18, 0.085);
+  --border-strong: rgba(16, 16, 18, 0.16);
+
+  --accent: #111113;
+  --accent-hover: #27272B;
+  --accent-fg: #FFFFFF;
+  --accent-soft: rgba(17, 17, 19, 0.06);
+
+  --glass-bg: rgba(255, 255, 255, 0.80);
+  --glass-border: rgba(16, 16, 18, 0.09);
+
+  --shadow-sm: 0 2px 8px rgba(16, 16, 18, 0.04);
+  --shadow-md: 0 10px 30px rgba(16, 16, 18, 0.08);
+  --shadow-lg: 0 24px 60px rgba(16, 16, 18, 0.14);
+
+  --ok: #15803D;
+  --ok-soft: rgba(21, 128, 61, 0.10);
+  --warn: #B45309;
+  --warn-soft: rgba(180, 83, 9, 0.11);
+  --danger: #DC2626;
+  --danger-soft: rgba(220, 38, 38, 0.10);
+  --verified: #2563EB;
+  --verified-soft: rgba(37, 99, 235, 0.10);
+
+  --bubble-out: #111113;
+  --bubble-out-fg: #FFFFFF;
+  --bubble-in: #FFFFFF;
+  --bubble-in-fg: #101012;
+}
+
+/* Тёмная минималистичная тема */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #09090B;
+  --bg-subtle: #111114;
+  --surface: #131316;
+  --surface-elevated: #1B1B20;
+  --surface-hover: #232329;
+
+  --text: #F4F4F6;
+  --text-2: #A0A0AA;
+  --text-3: #666672;
+
+  --border: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.17);
+
+  --accent: #F4F4F6;
+  --accent-hover: #DEDEE3;
+  --accent-fg: #09090B;
+  --accent-soft: rgba(244, 244, 246, 0.09);
+
+  --glass-bg: rgba(19, 19, 22, 0.80);
+  --glass-border: rgba(255, 255, 255, 0.11);
+
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.65);
+
+  --ok: #22C55E;
+  --ok-soft: rgba(34, 197, 94, 0.14);
+  --warn: #F59E0B;
+  --warn-soft: rgba(245, 158, 11, 0.15);
+  --danger: #EF4444;
+  --danger-soft: rgba(239, 68, 68, 0.15);
+  --verified: #60A5FA;
+  --verified-soft: rgba(96, 165, 250, 0.14);
+
+  --bubble-out: #F4F4F6;
+  --bubble-out-fg: #09090B;
+  --bubble-in: #1B1B20;
+  --bubble-in-fg: #F4F4F6;
+}

@@ -1,0 +1,459 @@
+import {
+  CATEGORIES,
+  escapeHtml,
+  safeUrl,
+  formatPrice,
+  relativeTime,
+  specialLabel,
+  isOnlineRecently,
+} from './config.js';
+import {
+  icons,
+  renderAvatar,
+  renderTrustPill,
+  renderListingCard,
+  renderPostCard,
+} from './ui-components.js';
+
+export function renderShowcaseHero(state) {
+  if (state.user || state.heroDismissed) return '';
+  return `
+    <section class="hero-banner">
+      <button type="button" class="hero-close" data-dismiss-hero="1" title="Скрыть">${icons.close}</button>
+      <div>
+        <div class="hero-eyebrow">${icons.shield} Приватный маркетплейс и клуб</div>
+        <h1 class="hero-title">LotSell — проверенные лоты, комьюнити и сделки без шума</h1>
+        <p class="hero-desc">
+          Минималистичная платформа для редких авто, запчастей, техники, номеров и одежды.
+          Обзоры и дропы в Клубе, паспорт доверия каждого продавца и прямые чаты с предложением цены.
+        </p>
+        <div class="hero-actions">
+          <button type="button" class="btn btn-primary" data-open-auth="register">Создать аккаунт</button>
+          <button type="button" class="btn btn-secondary" data-open-auth="login">Войти</button>
+          <button type="button" class="btn btn-ghost" data-install-pwa="1" id="pwa-install-btn" style="display:none;">Установить как приложение</button>
+        </div>
+      </div>
+
+      <div class="hero-pillars">
+        <div class="pillar-card">
+          <div class="pillar-title">${icons.verified} Паспорт доверия</div>
+          <div class="pillar-sub">Верифицированные шоурумы, реальные отзывы и анти-скам индикаторы.</div>
+        </div>
+        <div class="pillar-card">
+          <div class="pillar-title">${icons.club} Клуб и истории</div>
+          <div class="pillar-sub">Посты с каруселью фото, прикреплёнными лотами и обсуждениями.</div>
+        </div>
+        <div class="pillar-card">
+          <div class="pillar-title">${icons.chat} Живой мессенджер</div>
+          <div class="pillar-sub">Чаты в реальном времени, торг в один клик и безопасная сделка.</div>
+        </div>
+        <div class="pillar-card">
+          <div class="pillar-title">${icons.market} ПК и смартфон</div>
+          <div class="pillar-sub">Адаптивный дизайн и установка на главный экран iPhone и Android.</div>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderMobileSearchBox(state, placeholder) {
+  return `
+    <div class="mobile-search-wrap">
+      <div class="search-box">
+        ${icons.search}
+        <input class="search-input" type="text" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(state.searchQuery)}" data-global-search="1" />
+        <button type="button" class="search-clear" data-clear-search="1" style="display:${state.searchQuery ? 'inline-flex' : 'none'};">×</button>
+      </div>
+    </div>
+  `;
+}
+
+export function renderMarketView(state) {
+  const f = state.marketFilters;
+  const hasFilters = Boolean(state.searchQuery.trim() || f.category !== 'Все' || f.city.trim() || f.minPrice || f.maxPrice || f.verifiedOnly);
+  return `
+    ${renderShowcaseHero(state)}
+    ${renderMobileSearchBox(state, 'Поиск объявлений…')}
+
+    <div class="filter-toolbar">
+      <div class="chips-row">
+        ${CATEGORIES.map((cat) => `
+          <button type="button" class="chip ${f.category === cat ? 'active' : ''}" data-cat="${escapeHtml(cat)}">
+            ${escapeHtml(cat)}
+          </button>
+        `).join('')}
+        <button type="button" class="chip ${f.verifiedOnly ? 'active' : ''}" data-filter-verified="1">
+          ${icons.verified} Проверенные
+        </button>
+      </div>
+
+      <div class="filter-inputs">
+        <input class="mini-input" type="text" placeholder="Город" value="${escapeHtml(f.city)}" data-filter-city="1" />
+        <input class="mini-input" type="number" placeholder="Цена от" value="${escapeHtml(f.minPrice)}" data-filter-min="1" style="width:98px;" />
+        <input class="mini-input" type="number" placeholder="до" value="${escapeHtml(f.maxPrice)}" data-filter-max="1" style="width:88px;" />
+        <select class="mini-select" data-filter-sort="1">
+          <option value="newest" ${f.sort === 'newest' ? 'selected' : ''}>Сначала новые</option>
+          <option value="cheapest" ${f.sort === 'cheapest' ? 'selected' : ''}>Сначала дешевле</option>
+          <option value="expensive" ${f.sort === 'expensive' ? 'selected' : ''}>Сначала дороже</option>
+        </select>
+      </div>
+    </div>
+
+    ${
+      state.loadingMarket
+        ? `<div class="market-grid">${Array.from({ length: 8 }).map(() => `<div class="skeleton" style="height:285px;"></div>`).join('')}</div>`
+        : state.listings.length
+        ? `<div class="market-grid">
+            ${state.listings.map((l) => renderListingCard(l, state.favoriteIds.has(l.id))).join('')}
+           </div>`
+        : `<div class="empty-box">
+             <div style="font-size:17px;font-weight:700;color:var(--text);margin-bottom:6px;">
+               ${hasFilters ? 'По вашему запросу лотов не найдено' : 'На Маркете пока нет объявлений'}
+             </div>
+             <div style="font-size:14px;margin-bottom:16px;">
+               ${hasFilters ? 'Попробуйте изменить фильтры или сбросить поиск.' : 'Станьте первым продавцом на LotSell — публикация займёт минуту.'}
+             </div>
+             <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+               <button type="button" class="btn btn-primary" data-open-create="listing">${icons.plus} Разместить объявление</button>
+               ${hasFilters ? `<button type="button" class="btn btn-secondary" data-reset-market="1">Сбросить фильтры</button>` : ''}
+             </div>
+           </div>`
+    }
+  `;
+}
+
+export function renderClubView(state) {
+  const f = state.clubFilter;
+  const visiblePosts = state.posts.filter((p) => {
+    if (f === 'following' && state.user) {
+      if (p.user_id !== state.user.id && !state.followingIds.has(p.user_id)) return false;
+    } else if (f === 'shoppable') {
+      if (!p.attached_listing_id) return false;
+    }
+    if (state.clubHashtag) {
+      if (!String(p.caption || '').toLowerCase().includes(state.clubHashtag.toLowerCase())) return false;
+    }
+    if (state.searchQuery.trim()) {
+      const q = state.searchQuery.trim().toLowerCase();
+      const author = state.profiles[p.user_id];
+      const matchCap = String(p.caption || '').toLowerCase().includes(q);
+      const matchAuth = String(author?.username || '').toLowerCase().includes(q) || String(author?.display_name || '').toLowerCase().includes(q);
+      if (!matchCap && !matchAuth) return false;
+    }
+    return true;
+  });
+
+  return `
+    ${renderShowcaseHero(state)}
+    ${renderMobileSearchBox(state, 'Поиск по постам и авторам…')}
+
+    <div class="club-layout">
+      <div>
+        <div class="stories-strip">
+          <label class="story-item" style="cursor:pointer;">
+            <span class="story-ring add">
+              ${renderAvatar(state.myProfile, 51)}
+              <span class="story-plus">+</span>
+            </span>
+            <span class="story-name">Моя история</span>
+            <input type="file" accept="image/*" hidden data-upload-story="1" />
+          </label>
+          ${state.stories
+            .map((g, idx) => `
+              <button type="button" class="story-item" data-open-story="${idx}">
+                <span class="story-ring">
+                  ${renderAvatar({ username: g.username, avatar_url: g.avatar }, 51)}
+                </span>
+                <span class="story-name">@${escapeHtml(g.username)}</span>
+              </button>
+            `)
+            .join('')}
+        </div>
+
+        <div class="filter-toolbar" style="margin-bottom:14px;">
+          <div class="chips-row">
+            <button type="button" class="chip ${f === 'all' ? 'active' : ''}" data-club-filter="all">Все</button>
+            <button type="button" class="chip ${f === 'following' ? 'active' : ''}" data-club-filter="following">Подписки</button>
+            <button type="button" class="chip ${f === 'shoppable' ? 'active' : ''}" data-club-filter="shoppable">С товарами</button>
+            ${
+              state.clubHashtag
+                ? `<button type="button" class="chip active" data-clear-hashtag="1">${escapeHtml(state.clubHashtag)} ×</button>`
+                : ''
+            }
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" data-open-create="post">${icons.plus} Пост в Клуб</button>
+        </div>
+
+        ${
+          state.loadingClub
+            ? `<div class="post-list">${Array.from({ length: 3 }).map(() => `<div class="skeleton" style="height:320px;"></div>`).join('')}</div>`
+            : visiblePosts.length
+            ? `<div class="post-list">
+                ${visiblePosts
+                  .map((p) =>
+                    renderPostCard(
+                      p,
+                      state.profiles[p.user_id],
+                      p.attached_listing_id ? state.attachedListingsMap[p.attached_listing_id] : null,
+                      state
+                    )
+                  )
+                  .join('')}
+               </div>`
+            : `<div class="empty-box">
+                 <div style="font-size:17px;font-weight:700;color:var(--text);margin-bottom:6px;">В этой подборке пока тихо</div>
+                 <div style="font-size:14px;">Опубликуйте первый обзор или выберите другую вкладку.</div>
+               </div>`
+        }
+      </div>
+
+      <aside class="club-right-col">
+        <div class="side-panel">
+          <h3 class="side-panel-title">Участники клуба</h3>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            ${
+              state.suggestedProfiles.length
+                ? state.suggestedProfiles
+                    .map(
+                      (p) => `
+                  <button type="button" style="display:flex;align-items:center;gap:10px;text-align:left;width:100%;" data-open-profile="${escapeHtml(p.id)}">
+                    ${renderAvatar(p, 38)}
+                    <div style="min-width:0;flex:1;">
+                      <div style="display:flex;align-items:center;gap:4px;font-size:13.5px;font-weight:600;">
+                        <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(p.display_name || p.username)}</span>
+                        ${p.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
+                      </div>
+                      <div style="font-size:12px;color:var(--text-3);">@${escapeHtml(p.username)} · ${escapeHtml(p.city || 'РФ')}</div>
+                    </div>
+                    ${renderTrustPill(p)}
+                  </button>`
+                    )
+                    .join('')
+                : `<div style="font-size:13px;color:var(--text-3);">Список обновляется…</div>`
+            }
+          </div>
+        </div>
+
+        <div class="side-panel">
+          <h3 class="side-panel-title">О платформе LotSell</h3>
+          <p style="margin:0 0 12px;font-size:13px;color:var(--text-2);line-height:1.45;">
+            Общая база с iOS-приложением: публикации, чаты, отзывы и рейтинг доверия синхронизируются мгновенно.
+          </p>
+          <button type="button" class="btn btn-secondary btn-sm" style="width:100%;" data-open-people="1">
+            ${icons.users} Найти человека по нику
+          </button>
+        </div>
+      </aside>
+    </div>
+  `;
+}
+
+export function renderListingModal(state) {
+  const modal = state.listingModal;
+  if (!modal) return '';
+  const { listing, seller, stats, similar, photoIdx } = modal;
+  const photos = Array.isArray(listing.photos) ? listing.photos : [];
+  const activePhoto = safeUrl(photos[photoIdx] || photos[0]);
+  const isOwner = state.user && listing.user_id === state.user.id;
+  const isFav = state.favoriteIds.has(listing.id);
+  const isRep = state.listingRepostIds.has(listing.id);
+
+  return `
+    <div class="modal-backdrop">
+      <div class="modal-card wide">
+        <div class="modal-head">
+          <div class="modal-title">${escapeHtml(listing.title)}</div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" class="icon-btn" style="width:32px;height:32px;" data-share-listing="${escapeHtml(listing.id)}" title="Поделиться ссылкой">${icons.share}</button>
+            <button type="button" class="icon-btn" style="width:32px;height:32px;" data-close-modal="1">${icons.close}</button>
+          </div>
+        </div>
+        <div class="modal-body">
+          <div class="listing-detail-grid">
+            <div>
+              <div class="detail-gallery">
+                ${
+                  activePhoto
+                    ? `<img src="${activePhoto}" alt="${escapeHtml(listing.title)}" />`
+                    : `<div class="listing-placeholder">${icons.image}<span>Фото не добавлено</span></div>`
+                }
+              </div>
+              ${
+                photos.length > 1
+                  ? `<div class="thumb-strip">
+                      ${photos
+                        .map(
+                          (u, i) => `
+                        <button type="button" class="thumb-btn ${i === photoIdx ? 'active' : ''}" data-detail-photo="${i}">
+                          <img src="${safeUrl(u)}" alt="" />
+                        </button>`
+                        )
+                        .join('')}
+                     </div>`
+                  : ''
+              }
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:14px;">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                  <span class="chip" style="height:26px;font-size:12px;cursor:default;">${escapeHtml(listing.category)}</span>
+                  <span class="chip" style="height:26px;font-size:12px;cursor:default;">${escapeHtml(listing.city)}</span>
+                  ${listing.status === 'reserved' ? `<span class="badge badge-reserved">Бронь</span>` : ''}
+                  ${listing.status === 'sold' ? `<span class="badge badge-sold">Продано</span>` : ''}
+                </div>
+                <div style="font-size:28px;font-weight:700;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;">
+                  ${formatPrice(listing.price)}
+                </div>
+                ${
+                  listing.special_field
+                    ? `<div style="margin-top:6px;font-size:13px;color:var(--text-2);font-family:var(--font-mono);">
+                         ${escapeHtml(specialLabel(listing.category))}: <strong>${escapeHtml(listing.special_field)}</strong>
+                       </div>`
+                    : ''
+                }
+              </div>
+
+              <div style="font-size:14.5px;color:var(--text-2);white-space:pre-wrap;line-height:1.5;">
+                ${escapeHtml(listing.description || 'Описание не заполнено')}
+              </div>
+
+              <div style="display:flex;gap:14px;font-size:12.5px;color:var(--text-3);">
+                <span>👁 ${stats.views} просм.</span>
+                <span>♥ ${stats.favorites} в избр.</span>
+                <span>↻ ${stats.reposts} репост.</span>
+              </div>
+
+              ${
+                seller
+                  ? `<button type="button" class="attached-lot" style="margin:0;" data-open-profile="${escapeHtml(seller.id)}">
+                      ${renderAvatar(seller, 42)}
+                      <div style="min-width:0;flex:1;">
+                        <div style="display:flex;align-items:center;gap:5px;font-weight:600;">
+                          <span>${escapeHtml(seller.display_name || seller.username)}</span>
+                          ${seller.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
+                          ${renderTrustPill(seller)}
+                        </div>
+                        <div style="font-size:12px;color:var(--text-3);">@${escapeHtml(seller.username)}${isOnlineRecently(seller.last_seen_at, seller.show_online_status) ? ' · в сети' : ''}</div>
+                      </div>
+                      <span class="btn btn-secondary btn-sm">Профиль</span>
+                    </button>`
+                  : ''
+              }
+
+              <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                ${
+                  !isOwner
+                    ? `<button type="button" class="btn btn-primary" style="flex:1;" data-message-seller="${escapeHtml(listing.id)}">Написать</button>
+                       <button type="button" class="btn btn-secondary" data-offer-modal="${escapeHtml(listing.id)}">Предложить цену</button>
+                       ${listing.status !== 'sold' ? `<button type="button" class="btn btn-secondary" data-escrow-listing="${escapeHtml(listing.id)}">${icons.shield} Сделка</button>` : ''}
+                       <button type="button" class="btn btn-secondary" data-toggle-fav="${escapeHtml(listing.id)}">${icons.heart(isFav)}</button>
+                       <button type="button" class="btn btn-secondary" data-toggle-listing-repost="${escapeHtml(listing.id)}" title="Репост в профиль">${icons.repost} ${isRep ? 'Убрать' : ''}</button>`
+                    : `<select class="select" style="width:auto;" data-owner-status="${escapeHtml(listing.id)}">
+                         <option value="active" ${listing.status === 'active' ? 'selected' : ''}>Статус: Активно</option>
+                         <option value="reserved" ${listing.status === 'reserved' ? 'selected' : ''}>Статус: Бронь</option>
+                         <option value="sold" ${listing.status === 'sold' ? 'selected' : ''}>Статус: Продано</option>
+                         <option value="hidden" ${listing.status === 'hidden' ? 'selected' : ''}>Статус: Скрыто</option>
+                       </select>
+                       <button type="button" class="btn btn-secondary" data-edit-listing="${escapeHtml(listing.id)}">${icons.edit} Изменить</button>
+                       <button type="button" class="btn btn-danger" data-delete-listing="${escapeHtml(listing.id)}">${icons.trash} Удалить</button>`
+                }
+              </div>
+
+              ${
+                state.isAdmin
+                  ? `<div class="admin-bar">
+                       <span style="font-size:12px;font-weight:600;color:var(--text-2);">Админ:</span>
+                       <button type="button" class="btn btn-secondary btn-sm" data-admin-promote="${escapeHtml(listing.id)}" data-promoted="${listing.is_promoted ? '0' : '1'}">
+                         ${listing.is_promoted ? 'Снять из TOP' : 'Поднять в TOP'}
+                       </button>
+                       ${!isOwner ? `<button type="button" class="btn btn-danger btn-sm" data-delete-listing="${escapeHtml(listing.id)}">${icons.trash} Удалить лот</button>` : ''}
+                     </div>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          ${
+            similar.length
+              ? `<div style="margin-top:24px;padding-top:18px;border-top:1px solid var(--border);">
+                   <div style="font-weight:700;margin-bottom:12px;">Похожие лоты</div>
+                   <div class="market-grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;">
+                     ${similar.map((s) => renderListingCard(s, state.favoriteIds.has(s.id))).join('')}
+                   </div>
+                 </div>`
+              : ''
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderCommentsModal(state) {
+  const cm = state.commentsModal;
+  if (!cm) return '';
+  return `
+    <div class="modal-backdrop">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div class="modal-title">Комментарии (${cm.items.length})</div>
+          <button type="button" class="icon-btn" style="width:32px;height:32px;" data-close-modal="1">${icons.close}</button>
+        </div>
+        <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+          ${
+            cm.items.length
+              ? cm.items
+                  .map(
+                    (c) => `
+                <div style="display:flex;gap:10px;align-items:flex-start;">
+                  ${renderAvatar({ username: c.username, avatar_url: c.avatar_url }, 34)}
+                  <div style="flex:1;min-width:0;padding:10px 12px;border-radius:12px;background:var(--surface-elevated);">
+                    <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;">
+                      <strong>@${escapeHtml(c.username)}</strong>
+                      <span style="color:var(--text-3);">${relativeTime(c.created_at)}</span>
+                    </div>
+                    <div style="font-size:14px;margin-top:3px;">${escapeHtml(c.text)}</div>
+                  </div>
+                </div>`
+                  )
+                  .join('')
+              : `<div style="color:var(--text-3);text-align:center;padding:24px 0;">Пока нет комментариев</div>`
+          }
+        </div>
+        <form data-submit-comment="${escapeHtml(cm.postId)}" style="padding:12px 16px;border-top:1px solid var(--border);display:flex;gap:8px;">
+          <input class="input" name="text" placeholder="Написать комментарий…" required style="margin:0;" />
+          <button type="submit" class="btn btn-primary">Отправить</button>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+export function renderStoryModal(state) {
+  const sm = state.storyModal;
+  if (!sm) return '';
+  const item = sm.group.items[sm.index];
+  if (!item) return '';
+  return `
+    <div class="modal-backdrop" style="background:rgba(0,0,0,0.86);">
+      <div class="modal-card" style="max-width:440px;background:#0D0D10;color:#fff;border-color:rgba(255,255,255,0.12);">
+        <div class="modal-head" style="border-color:rgba(255,255,255,0.1);">
+          <div style="display:flex;align-items:center;gap:10px;">
+            ${renderAvatar({ username: sm.group.username, avatar_url: sm.group.avatar }, 32)}
+            <div>
+              <div style="font-weight:600;font-size:14px;">@${escapeHtml(sm.group.username)}</div>
+              <div style="font-size:11.5px;opacity:.65;">${relativeTime(item.created_at)} · ${sm.index + 1}/${sm.group.items.length}</div>
+            </div>
+          </div>
+          <button type="button" class="icon-btn" style="width:32px;height:32px;background:rgba(255,255,255,0.1);border:0;color:#fff;" data-close-modal="1">${icons.close}</button>
+        </div>
+        <div style="position:relative;aspect-ratio:9/14;background:#000;display:flex;align-items:center;justify-content:center;">
+          <img src="${safeUrl(item.image_url)}" alt="Story" style="width:100%;height:100%;object-fit:contain;" />
+          ${sm.index > 0 ? `<button type="button" class="carousel-nav prev" data-story-prev="1">${icons.back}</button>` : ''}
+          ${sm.index < sm.group.items.length - 1 ? `<button type="button" class="carousel-nav next" data-story-next="1" style="transform:translateY(-50%) rotate(180deg);">${icons.back}</button>` : ''}
+        </div>
+      </div>
+    </div>
+  `;
+}
