@@ -48,6 +48,7 @@ const state = {
 
   clubFilter: 'all', // 'all' | 'following' | 'shoppable'
   clubHashtag: '',
+  highlightedPostId: null,
   posts: [],
   stories: [],
   profiles: {},
@@ -528,11 +529,23 @@ async function applyRouteFromUrl() {
   try {
     const params = new URLSearchParams(window.location.search);
     const lotId = params.get('lot');
+    const postId = params.get('post');
     const username = params.get('u');
     const tab = params.get('tab');
 
     if (lotId) {
       await openListingDetail(lotId);
+      return;
+    }
+    if (postId) {
+      state.tab = 'club';
+      state.highlightedPostId = postId;
+      renderChrome();
+      renderView();
+      setTimeout(() => {
+        const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(postId) : postId.replace(/[^a-zA-Z0-9_-]/g, '');
+        document.querySelector(`[data-post-id="${esc}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 80);
       return;
     }
     if (username) {
@@ -964,6 +977,7 @@ function bindEvents() {
     if (t.closest('[data-reset-showroom]')) {
       state.clubFilter = 'all';
       state.clubHashtag = '';
+      state.highlightedPostId = null;
       state.searchQuery = '';
       syncSearchInputsUI();
       renderView();
@@ -975,6 +989,14 @@ function bindEvents() {
       const lid = shareListingBtn.getAttribute('data-share-listing');
       const url = `${window.location.origin}${window.location.pathname}?lot=${encodeURIComponent(lid)}`;
       await shareLink(url, state.listingModal?.listing?.title || 'Лот на LotSell');
+      return;
+    }
+
+    const sharePostBtn = t.closest('[data-share-post]');
+    if (sharePostBtn) {
+      const pid = sharePostBtn.getAttribute('data-share-post');
+      const url = `${window.location.origin}${window.location.pathname}?tab=showroom&post=${encodeURIComponent(pid)}`;
+      await shareLink(url, 'Пост в Шоуруме LotSell');
       return;
     }
 
@@ -1135,6 +1157,7 @@ function bindEvents() {
       const f = clubFilterBtn.getAttribute('data-club-filter');
       if (f === 'following' && !requireAuth()) return;
       state.clubFilter = f;
+      state.highlightedPostId = null;
       renderView();
       return;
     }
@@ -1142,6 +1165,7 @@ function bindEvents() {
     const tagBtn = t.closest('[data-hashtag]');
     if (tagBtn) {
       state.clubHashtag = tagBtn.getAttribute('data-hashtag');
+      state.highlightedPostId = null;
       state.tab = 'club';
       renderChrome();
       renderView();
@@ -1151,6 +1175,7 @@ function bindEvents() {
 
     if (t.closest('[data-clear-hashtag]')) {
       state.clubHashtag = '';
+      state.highlightedPostId = null;
       renderView();
       return;
     }

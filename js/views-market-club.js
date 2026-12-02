@@ -122,8 +122,23 @@ export function renderMarketView(state) {
   `;
 }
 
+function extractTopTags(posts, limit = 8) {
+  const counts = {};
+  for (const p of posts || []) {
+    const matches = String(p.caption || '').match(/(?:^|[\s\n])(#[\wа-яА-ЯёЁ_]{2,})/g) || [];
+    for (const raw of matches) {
+      const tag = raw.trim().toLowerCase();
+      counts[tag] = (counts[tag] || 0) + 1;
+    }
+  }
+  return Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit);
+}
+
 export function renderClubView(state) {
   const f = state.clubFilter;
+  const topTags = extractTopTags(state.posts);
   const visiblePosts = state.posts.filter((p) => {
     if (f === 'following' && state.user) {
       if (p.user_id !== state.user.id && !state.followingIds.has(p.user_id)) return false;
@@ -146,7 +161,14 @@ export function renderClubView(state) {
   const hasShowroomFilter = Boolean(f !== 'all' || state.clubHashtag || state.searchQuery.trim());
 
   return `
-    ${renderShowcaseHero(state)}
+    <div class="showroom-intro">
+      <div>
+        <div class="showroom-intro-title">${icons.club} Витрина Шоурума</div>
+        <div class="showroom-intro-sub">Обзоры редких вещей, дропы и живые фото от проверенных продавцов.</div>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm" data-open-create="post">${icons.plus} Пост в Шоурум</button>
+    </div>
+
     ${renderMobileSearchBox(state, 'Поиск по Шоуруму и авторам…')}
 
     <div class="club-layout">
@@ -190,7 +212,6 @@ export function renderClubView(state) {
                 : ''
             }
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" data-open-create="post">${icons.plus} Пост в Шоурум</button>
         </div>
 
         ${
@@ -250,6 +271,24 @@ export function renderClubView(state) {
             }
           </div>
         </div>
+
+        ${
+          topTags.length
+            ? `<div class="side-panel">
+                 <h3 class="side-panel-title">Популярные теги</h3>
+                 <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                   ${topTags
+                     .map(
+                       ([tag, cnt]) => `
+                     <button type="button" class="chip ${state.clubHashtag.toLowerCase() === tag ? 'active' : ''}" data-hashtag="${escapeHtml(tag)}">
+                       ${escapeHtml(tag)} <span style="opacity:.6;margin-left:4px;">${cnt}</span>
+                     </button>`
+                     )
+                     .join('')}
+                 </div>
+               </div>`
+            : ''
+        }
 
         <div class="side-panel">
           <h3 class="side-panel-title">Шоурум LotSell</h3>

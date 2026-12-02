@@ -1837,3 +1837,59 @@ img {
   border: 1px solid var(--border);
   background: var(--surface-elevated);
 }
+
+/* Showroom Intro & Post Polish */
+.showroom-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.showroom-intro-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.showroom-intro-sub {
+  margin-top: 3px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.post-card {
+  transition: border-color 0.16s ease;
+}
+
+.post-card:hover {
+  border-color: var(--border-strong);
+}
+
+.post-card.highlighted {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.attached-lot {
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.attached-lot:hover {
+  border-color: var(--border-strong);
+}
+
+@media (max-width: 520px) {
+  .post-actions {
+    gap: 10px;
+  }
+}

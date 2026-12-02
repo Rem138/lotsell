@@ -122,9 +122,10 @@ export function renderPostCard(post, author, attachedListing, state) {
   const commentsCount = state.postCommentsCounts[post.id] ?? 0;
   const isOwner = state.user && post.user_id === state.user.id;
   const displayName = author?.display_name || author?.username || 'Продавец';
+  const highlightedCls = state.highlightedPostId === post.id ? 'highlighted' : '';
 
   return `
-    <article class="post-card" data-post-id="${escapeHtml(post.id)}">
+    <article class="post-card ${highlightedCls}" data-post-id="${escapeHtml(post.id)}">
       <div class="post-head">
         <button type="button" class="post-author" data-open-profile="${escapeHtml(post.user_id)}">
           ${renderAvatar(author, 40)}
@@ -200,6 +201,9 @@ export function renderPostCard(post, author, attachedListing, state) {
         <button type="button" class="action-stat ${reposted ? 'reposted' : ''}" data-repost-post="${escapeHtml(post.id)}">
           ${icons.repost}
           <span>${reposted ? 'В профиле' : 'Репост'}</span>
+        </button>
+        <button type="button" class="action-stat" data-share-post="${escapeHtml(post.id)}" title="Поделиться постом">
+          ${icons.share}
         </button>
         <span class="action-stat" style="margin-left:auto;cursor:default;">
           ${icons.eye}
