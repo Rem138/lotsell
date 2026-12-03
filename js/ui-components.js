@@ -52,6 +52,9 @@ export const icons = {
   sliders: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.2" fill="var(--surface)"/><circle cx="15" cy="17" r="2.2" fill="var(--surface)"/></svg>`,
   play: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7.5 5.25v13.5L18.75 12 7.5 5.25Z"/></svg>`,
   pause: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>`,
+  tag: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z"/><circle cx="7" cy="7" r="1.4" fill="currentColor"/></svg>`,
+  chevronRight: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`,
+  lock: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
 };
 
 export function renderAvatar(profile, size = 40) {
@@ -322,9 +325,9 @@ export function renderMessageBubble(msg, isOut, offerStatuses) {
       case 'escrow':
         content = `
           <div class="msg-payload-card">
-            <div style="font-size:11px;opacity:.8;font-weight:600;">🛡 БЕЗОПАСНАЯ СДЕЛКА</div>
+            <div style="font-size:11px;opacity:.7;font-weight:600;">ЗАПРОС НА СДЕЛКУ</div>
             <div style="font-size:15px;font-weight:700;">${formatPrice(p.price)}</div>
-            <div style="font-size:13px;opacity:.9;">${p.stage === 'reserved' ? 'Средства зарезервированы' : 'Сделка завершена'} · ${escapeHtml(p.note)}</div>
+            <div style="font-size:13px;opacity:.85;">${escapeHtml(p.note || 'Архивное предложение')}</div>
           </div>
         `;
         break;

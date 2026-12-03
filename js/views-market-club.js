@@ -26,7 +26,7 @@ export function renderShowcaseHero(state) {
         <div class="hero-eyebrow">${icons.shield} Приватный маркетплейс и шоурум</div>
         <h1 class="hero-title">LotSell — редкие лоты, шоурум и сделки без шума</h1>
         <p class="hero-desc">
-          Минималистичная платформа для редких авто, запчастей, техники, одежды, обуви и аксессуаров.
+          Минималистичная платформа для редких авто, запчастей, техники, одежды и аксессуаров.
           Обзоры и дропы в Шоуруме, паспорт доверия каждого продавца и прямые чаты с предложением цены.
         </p>
         <div class="hero-actions">
@@ -47,7 +47,7 @@ export function renderShowcaseHero(state) {
         </div>
         <div class="pillar-card">
           <div class="pillar-title">${icons.chat} Живой мессенджер</div>
-          <div class="pillar-sub">Чаты в реальном времени, торг в один клик и безопасная сделка.</div>
+          <div class="pillar-sub">Чаты в реальном времени, голосовые сообщения, фото и торг в один клик.</div>
         </div>
         <div class="pillar-card">
           <div class="pillar-title">${icons.market} ПК и смартфон</div>
@@ -327,7 +327,14 @@ export function renderClubView(state) {
 
       <aside class="club-right-col">
         <div class="side-panel">
-          <h3 class="side-panel-title">Витрины и продавцы</h3>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;">
+            <h3 class="side-panel-title" style="margin:0;">Открытые витрины</h3>
+            ${
+              state.myProfile
+                ? `<button type="button" style="font-size:11.5px;color:var(--text-3);text-decoration:underline;" data-open-settings="1">${state.myProfile.is_private ? 'Ваш профиль скрыт' : 'Приватность'}</button>`
+                : ''
+            }
+          </div>
           <div style="display:flex;flex-direction:column;gap:10px;">
             ${
               state.suggestedProfiles.length
@@ -341,14 +348,18 @@ export function renderClubView(state) {
                         <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(p.display_name || p.username)}</span>
                         ${p.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
                       </div>
-                      <div style="font-size:12px;color:var(--text-3);">@${escapeHtml(p.username)} · ${escapeHtml(p.city || 'РФ')}</div>
+                      <div style="font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(p.seller_role || `@${p.username}`)}${p.city ? ` · ${escapeHtml(p.city)}` : ''}</div>
                     </div>
                     ${renderTrustPill(p, state.sellerReviewStats?.[String(p.id).toLowerCase()])}
                   </button>`
                     )
                     .join('')
-                : `<div style="font-size:13px;color:var(--text-3);">Список обновляется…</div>`
+                : `<div style="font-size:13px;color:var(--text-3);">Здесь отображаются авторы с открытым профилем.</div>`
             }
+          </div>
+          <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-size:11.5px;color:var(--text-3);line-height:1.4;display:flex;align-items:center;gap:6px;">
+            <span>${icons.lock}</span>
+            <span>Закрытые профили не попадают в подборки. Управлять можно в Настройках.</span>
           </div>
         </div>
 
@@ -373,10 +384,10 @@ export function renderClubView(state) {
         <div class="side-panel">
           <h3 class="side-panel-title">Шоурум LotSell</h3>
           <p style="margin:0 0 12px;font-size:13px;color:var(--text-2);line-height:1.45;">
-            Обзоры редких вещей, подборки и живые посты от продавцов. Нажмите на прикреплённую карточку под постом, чтобы сразу открыть лот или написать автору.
+            Обзоры редких вещей, подборки и живые посты от авторов. Нажмите на прикреплённую карточку под постом, чтобы сразу открыть лот или написать продавцу.
           </p>
-          <button type="button" class="btn btn-secondary btn-sm" style="width:100%;" data-open-people="1">
-            ${icons.users} Найти человека по нику
+          <button type="button" class="btn btn-secondary btn-sm" style="width:100%;" data-open-search-drawer="1">
+            ${icons.search} Найти по @нику или лоту
           </button>
         </div>
       </aside>
@@ -495,7 +506,6 @@ export function renderListingModal(state) {
                   !isOwner
                     ? `<button type="button" class="btn btn-primary" style="flex:1;" data-message-seller="${escapeHtml(listing.id)}">Написать</button>
                        <button type="button" class="btn btn-secondary" data-offer-modal="${escapeHtml(listing.id)}">Предложить цену</button>
-                       ${listing.status !== 'sold' ? `<button type="button" class="btn btn-secondary" data-escrow-listing="${escapeHtml(listing.id)}">${icons.shield} Сделка</button>` : ''}
                        <button type="button" class="btn btn-secondary" data-toggle-fav="${escapeHtml(listing.id)}">${icons.heart(isFav)}</button>
                        <button type="button" class="btn btn-secondary" data-toggle-listing-repost="${escapeHtml(listing.id)}" title="Репост в профиль">${icons.repost} ${isRep ? 'Убрать' : ''}</button>`
                     : `<select class="select" style="width:auto;" data-owner-status="${escapeHtml(listing.id)}">

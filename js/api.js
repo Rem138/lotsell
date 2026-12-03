@@ -358,15 +358,34 @@ export const api = {
     if (clean) {
       const safe = clean.replaceAll('"', '').replaceAll(',', ' ');
       p.set('or', `(username.ilike."*${safe}*",display_name.ilike."*${safe}*",city.ilike."*${safe}*")`);
+    } else {
+      p.set('is_private', 'not.is.true');
     }
     const { data } = await rest(`profiles?${p}`).catch(() => ({ data: [] }));
-    return (data || []).filter((item) => !currentUserId || item.id !== currentUserId);
+    const cleanLower = clean.toLowerCase();
+    return (data || []).filter((item) => {
+      if (currentUserId && item.id === currentUserId) return false;
+      if (!item.is_private) return true;
+      return Boolean(cleanLower && String(item.username || '').toLowerCase() === cleanLower);
+    });
   },
 
-  async fetchSuggestedProfiles(currentUserId = null) {
-    const p = new URLSearchParams({ select: '*', order: 'verified.desc,rating.desc', limit: '8' });
+  async fetchSuggestedProfiles(currentUserId = null, activeAuthorIds = []) {
+    const activeSet = new Set((activeAuthorIds || []).filter(Boolean).map((x) => String(x).toLowerCase()));
+    const p = new URLSearchParams({
+      select: '*',
+      is_private: 'not.is.true',
+      order: 'verified.desc,rating.desc',
+      limit: '18',
+    });
     const { data } = await rest(`profiles?${p}`).catch(() => ({ data: [] }));
-    return (data || []).filter((item) => !currentUserId || item.id !== currentUserId).slice(0, 5);
+    const openShowrooms = (data || []).filter((item) => {
+      if (currentUserId && item.id === currentUserId) return false;
+      if (item.is_private) return false;
+      const isActiveAuthor = activeSet.has(String(item.id).toLowerCase());
+      return Boolean(item.verified || item.seller_role || isActiveAuthor);
+    });
+    return openShowrooms.slice(0, 5);
   },
 
   async updateProfile(userId, patch) {
@@ -417,7 +436,10 @@ export const api = {
       order: 'created_at.desc',
       limit: '200',
     });
-    if (category && category !== 'Все') p.set('category', `eq.${category}`);
+    if (category && category !== 'Все') {
+      if (category === 'Одежда') p.set('category', 'in.(Одежда,Обувь)');
+      else p.set('category', `eq.${category}`);
+    }
     if (query.trim()) {
       const safe = query.trim().replace(/^@+/, '').replaceAll('"', '').replaceAll(',', ' ');
       const sellerClause = sellerIds?.length ? `,user_id.in.(${sellerIds.join(',')})` : '';
@@ -438,7 +460,8 @@ export const api = {
     if (group || subcat) {
       list = list.filter((x) => {
         const parsed = parseListingSpecs(x);
-        if (group && parsed.group !== group) return false;
+        const effGroup = parsed.group || (x.category === 'Обувь' ? 'Обувь' : '');
+        if (group && effGroup !== group) return false;
         if (subcat && parsed.subcat !== subcat) return false;
         return true;
       });

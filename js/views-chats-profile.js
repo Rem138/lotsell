@@ -27,7 +27,7 @@ export function renderChatsView(state) {
     return `
       <div class="empty-box" style="max-width:480px;margin:40px auto;">
         <div style="font-size:18px;font-weight:700;color:var(--text);margin-bottom:8px;">Войдите, чтобы открыть чаты</div>
-        <div style="font-size:14px;margin-bottom:18px;">Переписка, голосовые, торг по цене и безопасные сделки в реальном времени.</div>
+        <div style="font-size:14px;margin-bottom:18px;">Переписка, голосовые сообщения, фото и торг в реальном времени.</div>
         <button type="button" class="btn btn-primary" data-open-auth="login">Войти в LotSell</button>
       </div>
     `;
@@ -257,7 +257,8 @@ export function renderProfileView(state) {
           <button type="button" class="icon-btn" data-share-profile="${escapeHtml(p.username)}" title="Поделиться профилем">${icons.share}</button>
           ${
             isMe
-              ? `<button type="button" class="btn btn-secondary" data-open-edit-profile="1">${icons.edit} Профиль</button>
+              ? `<button type="button" class="btn btn-secondary" data-go-tab="my-listings">${icons.tag} Мои лоты</button>
+                 <button type="button" class="btn btn-secondary" data-open-edit-profile="1">${icons.edit} Профиль</button>
                  <button type="button" class="btn btn-secondary" data-open-settings="1">${icons.settings} Настройки</button>
                  ${
                    !p.verified
@@ -1122,7 +1123,7 @@ export function renderSettingsModal(state) {
                    <div class="settings-row">
                      <div>
                        <div style="font-weight:600;font-size:14px;">Закрытый профиль</div>
-                       <div style="font-size:12px;color:var(--text-3);">Новые подписчики и просмотры по подтверждению заявок</div>
+                       <div style="font-size:12px;color:var(--text-3);">Профиль скрыт из открытых витрин и подборок. Найти вас можно только по точному @нику</div>
                      </div>
                      <button type="button" class="toggle-switch ${p.is_private ? 'on' : ''}" data-privacy-toggle="is_private" aria-label="Закрытый профиль"></button>
                    </div>
@@ -1231,9 +1232,9 @@ export function renderSearchDrawer(state) {
     { cat: 'Одежда', group: 'Верхняя одежда', subcat: 'Куртки', label: 'Куртки и пуховики' },
     { cat: 'Одежда', group: 'Кофты и верх', subcat: 'Лонгсливы', label: 'Лонгсливы' },
     { cat: 'Одежда', group: 'Верхняя одежда', subcat: 'Жилеты', label: 'Жилеты' },
+    { cat: 'Одежда', group: 'Обувь', subcat: 'Кроссовки и кеды', label: 'Обувь · Кроссовки' },
     { cat: 'Запчасти', group: 'Колёса и шины', subcat: 'Диски', label: 'Диски и шины' },
     { cat: 'Запчасти', group: 'Двигатель и трансмиссия', subcat: '', label: 'Двигатель и КПП' },
-    { cat: 'Обувь', group: 'Кроссовки и кеды', subcat: '', label: 'Кроссовки' },
     { cat: 'Техника', group: 'Смартфоны и гаджеты', subcat: '', label: 'Смартфоны и гаджеты' },
     { cat: 'Аксессуары', group: 'Часы и украшения', subcat: '', label: 'Часы и украшения' },
   ];
@@ -1280,32 +1281,14 @@ export function renderSearchDrawer(state) {
                        .join('')}
                    </div>
                  </div>
-                 ${
-                   users.length
-                     ? `<div>
-                          <div class="drawer-sec-title">Люди на LotSell</div>
-                          <div style="display:flex;flex-direction:column;gap:8px;">
-                            ${users
-                              .slice(0, 6)
-                              .map(
-                                (u) => `
-                              <button type="button" class="drawer-row" data-open-profile="${escapeHtml(u.id)}">
-                                ${renderAvatar(u, 38)}
-                                <div style="min-width:0;flex:1;">
-                                  <div style="display:flex;align-items:center;gap:5px;font-weight:600;font-size:13.5px;">
-                                    <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(u.display_name || u.username)}</span>
-                                    ${u.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
-                                  </div>
-                                  <div style="font-size:12px;color:var(--text-3);">@${escapeHtml(u.username)}${u.city ? ` · ${escapeHtml(u.city)}` : ''}</div>
-                                </div>
-                                ${renderTrustPill(u, reviewStats[String(u.id).toLowerCase()])}
-                              </button>`
-                              )
-                              .join('')}
-                          </div>
-                        </div>`
-                     : ''
-                 }`
+                 <div class="notif-row" style="flex-direction:column;gap:5px;">
+                   <div style="font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px;">
+                     ${icons.lock} Приватность прежде всего
+                   </div>
+                   <div style="font-size:12.5px;color:var(--text-2);line-height:1.45;">
+                     Начните вводить запрос выше, чтобы найти лоты, бренды, OEM/VIN или конкретного продавца по точному <strong>@юзернейму</strong>. Мы не показываем общий список пользователей без запроса.
+                   </div>
+                 </div>`
               : state.drawerBusy
               ? `<div style="display:flex;flex-direction:column;gap:8px;">
                    <div class="skeleton" style="height:56px;"></div>
@@ -1403,5 +1386,99 @@ export function renderSearchDrawer(state) {
         </div>
       </aside>
     </div>
+  `;
+}
+
+export function renderMyListingsView(state) {
+  if (!state.user) {
+    return `
+      <div class="empty-box" style="max-width:480px;margin:40px auto;">
+        <div style="font-size:18px;font-weight:700;color:var(--text);margin-bottom:8px;">Войдите, чтобы управлять объявлениями</div>
+        <div style="font-size:14px;margin-bottom:18px;">Здесь собраны ваши активные лоты, бронь, завершённые продажи и черновики.</div>
+        <div style="display:flex;gap:10px;justify-content:center;">
+          <button type="button" class="btn btn-primary" data-open-auth="login">Войти</button>
+          <button type="button" class="btn btn-secondary" data-open-auth="register">Регистрация</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (state.loadingMyListings && !(state.myListings || []).length) {
+    return `<div class="market-grid">${Array.from({ length: 4 }).map(() => `<div class="skeleton" style="height:240px;"></div>`).join('')}</div>`;
+  }
+
+  const all = state.myListings || [];
+  const activeCnt = all.filter((x) => x.status === 'active').length;
+  const reservedCnt = all.filter((x) => x.status === 'reserved').length;
+  const soldCnt = all.filter((x) => x.status === 'sold').length;
+  const filter = state.myListingsFilter || 'all';
+  const filtered = filter === 'all' ? all : all.filter((x) => x.status === filter);
+
+  return `
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
+      <div>
+        <h2 style="margin:0;font-size:20px;font-weight:700;letter-spacing:-0.02em;">Мои объявления и продажи</h2>
+        <div style="font-size:13px;color:var(--text-3);margin-top:2px;">Быстрое управление статусом, ценой и публикациями</div>
+      </div>
+      <button type="button" class="btn btn-primary" data-open-create="listing">${icons.plus} Разместить лот</button>
+    </div>
+
+    <div class="my-stats-grid">
+      <div class="stat-tile"><strong>${all.length}</strong><span>Всего лотов</span></div>
+      <div class="stat-tile"><strong>${activeCnt}</strong><span>В продаже</span></div>
+      <div class="stat-tile"><strong>${reservedCnt}</strong><span>На брони</span></div>
+      <div class="stat-tile"><strong>${soldCnt}</strong><span>Продано</span></div>
+    </div>
+
+    <div class="chips-row" style="margin-bottom:16px;">
+      <button type="button" class="chip ${filter === 'all' ? 'active' : ''}" data-my-listings-filter="all">Все (${all.length})</button>
+      <button type="button" class="chip ${filter === 'active' ? 'active' : ''}" data-my-listings-filter="active">Активные (${activeCnt})</button>
+      <button type="button" class="chip ${filter === 'reserved' ? 'active' : ''}" data-my-listings-filter="reserved">Бронь (${reservedCnt})</button>
+      <button type="button" class="chip ${filter === 'sold' ? 'active' : ''}" data-my-listings-filter="sold">Продано (${soldCnt})</button>
+      <button type="button" class="chip ${filter === 'hidden' ? 'active' : ''}" data-my-listings-filter="hidden">Скрытые (${all.filter((x) => x.status === 'hidden').length})</button>
+    </div>
+
+    ${
+      filtered.length
+        ? `<div class="my-lots-list">
+             ${filtered
+               .map((l) => {
+                 const thumb = safeUrl(l.photos?.[0]);
+                 const parsed = parseListingSpecs(l);
+                 const specSub = [l.category, parsed.group, parsed.subcat].filter(Boolean).join(' · ');
+                 return `
+                   <div class="my-lot-row">
+                     <button type="button" class="my-lot-main" data-open-listing="${escapeHtml(l.id)}">
+                       ${
+                         thumb
+                           ? `<img src="${thumb}" class="my-lot-thumb" alt="${escapeHtml(l.title)}" />`
+                           : `<span class="my-lot-thumb placeholder">${icons.image}</span>`
+                       }
+                       <div style="min-width:0;flex:1;">
+                         <div style="font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(l.title)}</div>
+                         <div style="font-weight:700;font-size:14.5px;margin-top:2px;">${formatPrice(l.price)}</div>
+                         <div style="font-size:12px;color:var(--text-3);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(specSub)}${l.city ? ` · ${escapeHtml(l.city)}` : ''}</div>
+                       </div>
+                     </button>
+                     <div class="my-lot-actions">
+                       <select class="mini-select" data-my-listing-status="${escapeHtml(l.id)}">
+                         <option value="active" ${l.status === 'active' ? 'selected' : ''}>Активно</option>
+                         <option value="reserved" ${l.status === 'reserved' ? 'selected' : ''}>Бронь</option>
+                         <option value="sold" ${l.status === 'sold' ? 'selected' : ''}>Продано</option>
+                         <option value="hidden" ${l.status === 'hidden' ? 'selected' : ''}>Скрыто</option>
+                       </select>
+                       <button type="button" class="btn btn-secondary btn-sm" data-open-listing="${escapeHtml(l.id)}">Открыть</button>
+                       <button type="button" class="icon-btn" style="width:34px;height:34px;color:var(--danger);" data-delete-listing="${escapeHtml(l.id)}" title="Удалить">${icons.trash}</button>
+                     </div>
+                   </div>`;
+               })
+               .join('')}
+           </div>`
+        : `<div class="empty-box">
+             <div style="font-size:16px;font-weight:700;color:var(--text);margin-bottom:6px;">Здесь пока пусто</div>
+             <div style="font-size:13.5px;margin-bottom:14px;">Разместите объявление, чтобы управлять продажами прямо из бокового меню.</div>
+             <button type="button" class="btn btn-primary" data-open-create="listing">${icons.plus} Разместить лот</button>
+           </div>`
+    }
   `;
 }

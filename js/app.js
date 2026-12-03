@@ -12,7 +12,7 @@ import {
   compressImageFile,
 } from './config.js';
 import { api } from './api.js';
-import { LS_MARK_SVG, icons, renderAvatar, renderMessageBubble } from './ui-components.js';
+import { LS_MARK_SVG, icons, renderAvatar, renderTrustPill, renderMessageBubble } from './ui-components.js';
 import {
   renderMarketView,
   renderClubView,
@@ -23,6 +23,7 @@ import {
 import {
   renderChatsView,
   renderProfileView,
+  renderMyListingsView,
   renderAuthModal,
   renderPeopleModal,
   renderCreateModal,
@@ -96,6 +97,9 @@ const state = {
   profileView: null,
   profileTab: 'listings',
   loadingProfile: false,
+  myListings: [],
+  myListingsFilter: 'all',
+  loadingMyListings: false,
   isAdmin: false,
 
   listingModal: null,
@@ -786,8 +790,12 @@ function mountShell() {
 
 function renderChrome() {
   const unreadBadge = state.totalUnread > 0 ? `<span class="nav-badge">${state.totalUnread > 99 ? '99+' : state.totalUnread}</span>` : '';
+  const activeLotsCount = (state.myListings || []).filter((x) => x.status === 'active' || x.status === 'reserved').length;
+  const myLotsBadge = activeLotsCount > 0 ? `<span class="nav-badge">${activeLotsCount > 99 ? '99+' : activeLotsCount}</span>` : '';
   const dockBadge = state.totalUnread > 0 ? `<span class="dock-badge">${state.totalUnread > 99 ? '99+' : state.totalUnread}</span>` : '';
   const eff = effectiveTheme();
+  const isMyProfileActive = state.tab === 'profile' && (!state.profileView?.fromOther);
+  const myRevStat = state.myProfile ? state.sellerReviewStats?.[String(state.myProfile.id).toLowerCase()] : null;
 
   const sidebar = document.getElementById('sidebar-root');
   if (sidebar) {
@@ -807,17 +815,14 @@ function renderChrome() {
         <button type="button" class="nav-item ${state.tab === 'club' ? 'active' : ''}" data-go-tab="club">
           ${icons.club}<span>Шоурум</span>
         </button>
+        <button type="button" class="nav-item ${state.tab === 'my-listings' ? 'active' : ''}" data-go-tab="my-listings">
+          ${icons.tag}<span>Мои лоты</span>${myLotsBadge}
+        </button>
         <button type="button" class="nav-item ${state.tab === 'chats' ? 'active' : ''}" data-go-tab="chats">
           ${icons.chat}<span>Чаты</span>${unreadBadge}
         </button>
-        <button type="button" class="nav-item ${state.tab === 'profile' ? 'active' : ''}" data-go-tab="profile">
-          ${icons.profile}<span>Профиль</span>
-        </button>
         <button type="button" class="nav-item ${state.searchDrawerOpen ? 'active' : ''}" data-open-search-drawer="1">
           ${icons.search}<span>Поиск</span><span class="kbd-hint">⌘K</span>
-        </button>
-        <button type="button" class="nav-item ${state.settingsModalOpen ? 'active' : ''}" data-open-settings="1">
-          ${icons.settings}<span>Настройки</span>
         </button>
       </nav>
 
@@ -834,14 +839,35 @@ function renderChrome() {
 
         ${
           state.myProfile
-            ? `<button type="button" class="side-user-card" data-go-tab="profile">
-                 ${renderAvatar(state.myProfile, 34)}
-                 <div style="min-width:0;flex:1;">
-                   <div style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(state.myProfile.display_name || state.myProfile.username)}</div>
-                   <div style="font-size:11.5px;color:var(--text-3);">@${escapeHtml(state.myProfile.username)}</div>
-                 </div>
+            ? `<div class="side-profile-dock ${isMyProfileActive ? 'active' : ''}">
+                 <button type="button" class="side-profile-main" data-go-tab="profile">
+                   <span class="avatar-status-wrap">
+                     ${renderAvatar(state.myProfile, 38)}
+                     ${state.myProfile.show_online_status !== false ? `<span class="online-dot-badge" title="В сети"></span>` : ''}
+                   </span>
+                   <div style="min-width:0;flex:1;">
+                     <div style="display:flex;align-items:center;gap:4px;">
+                       <span style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(state.myProfile.display_name || state.myProfile.username)}</span>
+                       ${state.myProfile.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
+                     </div>
+                     <div style="display:flex;align-items:center;gap:5px;margin-top:2px;">
+                       <span style="font-size:11.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">@${escapeHtml(state.myProfile.username)}</span>
+                       ${renderTrustPill(state.myProfile, myRevStat)}
+                     </div>
+                   </div>
+                 </button>
+                 <button type="button" class="side-profile-gear" data-open-settings="1" title="Настройки">${icons.settings}</button>
+               </div>`
+            : `<button type="button" class="side-user-card" style="width:100%;justify-content:space-between;padding:10px 12px;" data-open-auth="login">
+                 <span style="display:flex;align-items:center;gap:10px;">
+                   <span class="avatar" style="width:34px;height:34px;">${icons.profile}</span>
+                   <span>
+                     <span style="display:block;font-size:13.5px;font-weight:600;">Личный кабинет</span>
+                     <span style="display:block;font-size:11.5px;color:var(--text-3);">Войти или создать</span>
+                   </span>
+                 </span>
+                 ${icons.chevronRight}
                </button>`
-            : `<button type="button" class="btn btn-secondary" style="width:100%;" data-open-auth="login">Войти / Регистрация</button>`
         }
       </div>
     `;
@@ -882,10 +908,18 @@ function renderChrome() {
     const titles = {
       market: 'Маркет',
       club: 'Шоурум',
+      'my-listings': 'Мои лоты',
       chats: 'Мессенджер',
       profile: 'Профиль',
     };
     const showSearch = state.tab === 'market' || state.tab === 'club';
+    const topbarProfileHtml = state.myProfile
+      ? `<button type="button" class="topbar-profile-pill ${isMyProfileActive ? 'active' : ''}" data-go-tab="profile" title="Открыть профиль">
+           ${renderAvatar(state.myProfile, 28)}
+           <span class="topbar-profile-name">${escapeHtml(state.myProfile.display_name || state.myProfile.username)}</span>
+           ${state.myProfile.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
+         </button>`
+      : `<button type="button" class="btn btn-primary btn-sm" style="height:36px;border-radius:999px;" data-open-auth="login">Войти</button>`;
     const existingInput = topbar.querySelector('[data-global-search="1"]');
     const isFocused = document.activeElement === existingInput;
 
@@ -906,6 +940,7 @@ function renderChrome() {
           <button type="button" class="icon-btn" id="topbar-theme-btn" data-set-theme="${eff === 'dark' ? 'light' : 'dark'}" title="Переключить тему">
             ${eff === 'dark' ? icons.sun : icons.moon}
           </button>
+          <div id="topbar-profile-wrap">${topbarProfileHtml}</div>
         </div>
       `;
     } else {
@@ -926,6 +961,8 @@ function renderChrome() {
         tb.setAttribute('data-set-theme', eff === 'dark' ? 'light' : 'dark');
         tb.innerHTML = eff === 'dark' ? icons.sun : icons.moon;
       }
+      const pw = document.getElementById('topbar-profile-wrap');
+      if (pw) pw.innerHTML = topbarProfileHtml;
     }
   }
 
@@ -958,6 +995,7 @@ function renderView() {
 
   if (state.tab === 'market') root.innerHTML = renderMarketView(state);
   else if (state.tab === 'club') root.innerHTML = renderClubView(state);
+  else if (state.tab === 'my-listings') root.innerHTML = renderMyListingsView(state);
   else if (state.tab === 'chats') {
     root.innerHTML = renderChatsView(state);
     scrollMessagesToBottom();
@@ -1051,11 +1089,13 @@ async function applyRouteFromUrl() {
       return;
     }
     const normalizedTab = tab === 'showroom' ? 'club' : tab;
-    if (normalizedTab && ['market', 'club', 'chats', 'profile'].includes(normalizedTab)) {
+    if (normalizedTab && ['market', 'club', 'my-listings', 'chats', 'profile'].includes(normalizedTab)) {
       state.tab = normalizedTab;
       renderChrome();
       if (normalizedTab === 'profile' && state.user) {
         await openProfile(state.user.id, false);
+      } else if (normalizedTab === 'my-listings' && state.user) {
+        await loadMyListings();
       } else if (normalizedTab === 'chats' && state.user) {
         await loadChatsList();
       } else {
@@ -1092,7 +1132,7 @@ async function initSession() {
 
 async function loadAccountData(uid) {
   try {
-    const [profile, favs, listingReps, postLikes, postReps, following, isAdmin, notifRes] = await Promise.all([
+    const [profile, favs, listingReps, postLikes, postReps, following, isAdmin, notifRes, myListings] = await Promise.all([
       api.fetchProfile(uid),
       api.fetchFavoriteIds(uid),
       api.fetchMyListingRepostIds(uid),
@@ -1101,9 +1141,11 @@ async function loadAccountData(uid) {
       api.fetchFollowingIds(uid),
       api.checkIsAdmin(uid),
       api.fetchNotifications(uid).catch(() => ({ requests: [], events: [] })),
+      api.userListings(uid, true).catch(() => []),
     ]);
     state.myProfile = profile;
     state.profiles[uid] = profile;
+    state.myListings = myListings || [];
     state.favoriteIds = favs;
     state.listingRepostIds = listingReps;
     state.postLikeIds = postLikes;
@@ -1111,6 +1153,7 @@ async function loadAccountData(uid) {
     state.followingIds = following;
     state.isAdmin = Boolean(isAdmin);
     state.pendingFollowReqCount = notifRes.requests?.length || 0;
+    ensureReviewStats([uid]).catch(() => {});
     api.updateLastSeen(uid).catch(() => {});
     await loadChatsList();
     setupChatsListRealtime();
@@ -1202,15 +1245,31 @@ async function loadMarket() {
   }
 }
 
+async function loadMyListings() {
+  if (!state.user) return;
+  state.loadingMyListings = (state.myListings || []).length === 0;
+  if (state.tab === 'my-listings') renderView();
+  try {
+    state.myListings = await api.userListings(state.user.id, true);
+  } catch (err) {
+    console.error('loadMyListings:', err);
+  } finally {
+    state.loadingMyListings = false;
+    renderChrome();
+    if (state.tab === 'my-listings') renderView();
+  }
+}
+
 async function loadClub() {
   state.loadingClub = true;
   if (state.tab === 'club') renderView();
   try {
-    const [posts, stories, suggested] = await Promise.all([
+    const [posts, stories] = await Promise.all([
       api.fetchPosts(),
       api.fetchStories(),
-      api.fetchSuggestedProfiles(state.user?.id),
     ]);
+    const activeAuthors = posts.map((p) => p.user_id).filter(Boolean);
+    const suggested = await api.fetchSuggestedProfiles(state.user?.id, activeAuthors);
     state.posts = posts;
     state.stories = stories;
     state.suggestedProfiles = suggested;
@@ -1478,6 +1537,10 @@ function bindEvents() {
           renderView();
           syncUrl();
         }
+      } else if (next === 'my-listings') {
+        if (state.user) await loadMyListings();
+        renderView();
+        syncUrl();
       } else if (next === 'chats') {
         if (state.user) await loadChatsList();
         renderView();
@@ -1486,6 +1549,14 @@ function bindEvents() {
         renderView();
         syncUrl();
       }
+      return;
+    }
+
+    const myFiltBtn = t.closest('[data-my-listings-filter]');
+    if (myFiltBtn) {
+      state.myListingsFilter = myFiltBtn.getAttribute('data-my-listings-filter') || 'all';
+      triggerHaptic('light');
+      renderView();
       return;
     }
 
@@ -1841,25 +1912,6 @@ function bindEvents() {
       return;
     }
 
-    if (t.closest('[data-escrow-listing]') && state.listingModal) {
-      if (!requireAuth()) return;
-      const l = state.listingModal.listing;
-      await startChatWithUser(l.user_id, null);
-      if (state.activeChat) {
-        try {
-          const payload = MessagePayload.encodeEscrow('reserved', l.price, l.title);
-          const msg = await api.sendText(state.activeChat.chat.id, state.user.id, payload);
-          if (msg && !state.chatMessages.some((m) => m.id === msg.id)) state.chatMessages.push(msg);
-          renderView();
-          loadChatsList();
-          showToast('Запрос безопасной сделки отправлен в чат');
-        } catch (err) {
-          showToast(err.message || 'Не удалось создать сделку');
-        }
-      }
-      return;
-    }
-
     if (t.closest('[data-open-notifications]')) {
       if (!requireAuth()) return;
       state.notificationsModal = { loading: true, requests: [], events: [] };
@@ -2146,6 +2198,7 @@ function bindEvents() {
       await api.signOut();
       state.user = null;
       state.myProfile = null;
+      state.myListings = [];
       state.isAdmin = false;
       state.pendingFollowReqCount = 0;
       state.chatItems = [];
@@ -2249,11 +2302,14 @@ function bindEvents() {
       const id = delListingBtn.getAttribute('data-delete-listing');
       if (!confirm('Удалить это объявление?')) return;
       await api.deleteListing(id);
+      state.myListings = (state.myListings || []).filter((x) => x.id !== id);
       state.listingModal = null;
+      renderChrome();
       renderModals();
       syncUrl();
       showToast('Объявление удалено');
       await loadMarket();
+      if (state.tab === 'my-listings') renderView();
       if (state.tab === 'profile') {
         await openProfile(state.profileView?.profile?.id || state.user.id, state.profileView?.fromOther ?? false);
       }
@@ -2570,6 +2626,20 @@ function bindEvents() {
       const id = t.getAttribute('data-owner-status');
       await api.updateListing(id, { status: t.value });
       state.listingModal.listing.status = t.value;
+      const inMy = (state.myListings || []).find((x) => x.id === id);
+      if (inMy) inMy.status = t.value;
+      renderChrome();
+      showToast('Статус обновлён');
+      loadMarket();
+      if (state.tab === 'my-listings') renderView();
+    } else if (t.matches('[data-my-listing-status]')) {
+      const id = t.getAttribute('data-my-listing-status');
+      await api.updateListing(id, { status: t.value });
+      const inMy = (state.myListings || []).find((x) => x.id === id);
+      if (inMy) inMy.status = t.value;
+      triggerHaptic('light');
+      renderChrome();
+      renderView();
       showToast('Статус обновлён');
       loadMarket();
     } else if (t.matches('[data-pick-create-photos]') && state.createModal?.data) {
@@ -2809,7 +2879,7 @@ function bindEvents() {
         triggerHaptic('medium');
         state.createModal = null;
         renderModals();
-        await loadMarket();
+        await Promise.all([loadMarket(), loadMyListings()]);
         if (state.tab === 'profile') await openProfile(state.user.id, false);
       } catch (err) {
         state.createModal.busy = false;
