@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_KEY, generateUuid } from './config.js';
 
 const SESSION_STORAGE_KEY = 'lotsell.sb.session.v1';
 
@@ -290,7 +290,7 @@ export const api = {
   // MARK: Storage
   async uploadBlob(userId, blob, bucket = 'photos', ext = 'jpg', contentType = 'image/jpeg') {
     const token = await ensureValidToken();
-    const objectPath = `${userId.toLowerCase()}/${crypto.randomUUID().toLowerCase()}.${ext}`;
+    const objectPath = `${userId.toLowerCase()}/${generateUuid()}.${ext}`;
     const headers = {
       apikey: SUPABASE_KEY,
       'x-upsert': 'true',
@@ -585,7 +585,7 @@ export const api = {
     const { data } = await rest('post_comments?select=*', {
       method: 'POST',
       headers: { Prefer: 'return=representation' },
-      body: { id: crypto.randomUUID(), post_id, user_id, username, avatar_url, text },
+      body: { id: generateUuid(), post_id, user_id, username, avatar_url, text },
     });
     return data?.[0];
   },
