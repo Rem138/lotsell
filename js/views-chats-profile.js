@@ -11,7 +11,7 @@ import {
   relativeTime,
   isOnlineRecently,
   MessagePayload,
-} from './config.js?v=13';
+} from './config.js?v=14';
 import {
   LS_MARK_SVG,
   icons,
@@ -20,7 +20,7 @@ import {
   renderListingCard,
   renderPostCard,
   renderMessageBubble,
-} from './ui-components.js?v=13';
+} from './ui-components.js?v=14';
 
 export function renderChatsView(state) {
   if (!state.user) {
@@ -384,6 +384,42 @@ function renderProfileTabContent(state, pv, tab, isMe) {
 export function renderAuthModal(state) {
   const mode = state.authModal;
   if (!mode) return '';
+  if (mode === 'confirm') {
+    const email = state.pendingConfirmEmail || state.authDraft?.email || '';
+    return `
+      <div class="modal-backdrop">
+        <div class="modal-card" style="max-width:430px;">
+          <div class="modal-head">
+            <div style="display:flex;align-items:center;gap:9px;">
+              <span style="width:26px;height:26px;display:inline-flex;">${LS_MARK_SVG}</span>
+              <span class="modal-title">Подтвердите почту</span>
+            </div>
+            <button type="button" class="icon-btn" style="width:32px;height:32px;" data-close-modal="1">${icons.close}</button>
+          </div>
+          <form class="modal-body" data-submit-otp="1">
+            <div style="padding:12px 14px;border-radius:12px;background:var(--surface-elevated);border:1px solid var(--border);font-size:13.5px;line-height:1.45;margin-bottom:14px;">
+              Мы отправили письмо со ссылкой и кодом подтверждения на <strong>${escapeHtml(email)}</strong>.
+              <div style="margin-top:6px;font-size:12.5px;color:var(--text-3);">Если письма нет во «Входящих», проверьте папку «Спам» или подождите минуту.</div>
+            </div>
+            <div class="field">
+              <label class="field-label">Код подтверждения из письма (6 цифр)</label>
+              <input class="input" name="token" inputmode="numeric" autocomplete="one-time-code" placeholder="Например, 123456" style="font-size:18px;letter-spacing:0.18em;text-align:center;font-weight:700;" />
+            </div>
+            ${state.authError ? `<div style="color:var(--danger);font-size:13px;margin-bottom:12px;">${escapeHtml(state.authError)}</div>` : ''}
+            ${state.authNotice ? `<div style="color:var(--text-2);font-size:13px;margin-bottom:12px;">${escapeHtml(state.authNotice)}</div>` : ''}
+            <button type="submit" class="btn btn-primary" style="width:100%;height:42px;margin-bottom:10px;">
+              ${state.authBusy ? 'Проверка…' : 'Подтвердить код и войти'}
+            </button>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" data-resend-confirm="${escapeHtml(email)}">Отправить ещё раз</button>
+              <button type="button" class="btn btn-ghost btn-sm" style="flex:1;" data-open-auth="login">Ко входу</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
   const isReg = mode === 'register';
   return `
     <div class="modal-backdrop">
@@ -419,7 +455,10 @@ export function renderAuthModal(state) {
                    <div>${escapeHtml(state.authNotice)}</div>
                    ${
                      state.pendingConfirmEmail
-                       ? `<button type="button" class="btn btn-secondary btn-sm" style="margin-top:8px;" data-resend-confirm="${escapeHtml(state.pendingConfirmEmail)}">Отправить письмо повторно</button>`
+                       ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                            <button type="button" class="btn btn-primary btn-sm" data-open-auth="confirm">Ввести код</button>
+                            <button type="button" class="btn btn-secondary btn-sm" data-resend-confirm="${escapeHtml(state.pendingConfirmEmail)}">Отправить повторно</button>
+                          </div>`
                        : ''
                    }
                  </div>`
@@ -1071,7 +1110,7 @@ export function renderCallModal(state) {
   const s = Number(c.seconds || 0);
   const timerStr = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   let statusText = 'Соединение…';
-  if (c.status === 'ringing') statusText = c.direction === 'in' ? 'Входящий аудиозвонок…' : 'Вызов…';
+  if (c.status === 'ringing') statusText = c.direction === 'in' ? 'Входящий аудиозвонок…' : 'Дозвон…';
   else if (c.status === 'connecting') statusText = 'Подключение аудио…';
   else if (c.status === 'active') statusText = timerStr;
 

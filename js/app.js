@@ -10,9 +10,9 @@ import {
   escapeHtml,
   MessagePayload,
   compressImageFile,
-} from './config.js?v=13';
-import { api } from './api.js?v=13';
-import { LS_MARK_SVG, icons, renderAvatar, renderTrustPill, renderMessageBubble } from './ui-components.js?v=13';
+} from './config.js?v=14';
+import { api } from './api.js?v=14';
+import { LS_MARK_SVG, icons, renderAvatar, renderTrustPill, renderMessageBubble } from './ui-components.js?v=14';
 import {
   renderMarketView,
   renderClubView,
@@ -20,7 +20,7 @@ import {
   renderCommentsModal,
   renderStoryModal,
   renderLightboxModal,
-} from './views-market-club.js?v=13';
+} from './views-market-club.js?v=14';
 import {
   renderChatsView,
   renderProfileView,
@@ -36,7 +36,7 @@ import {
   renderCallModal,
   renderSettingsModal,
   renderSearchDrawer,
-} from './views-chats-profile.js?v=13';
+} from './views-chats-profile.js?v=14';
 
 const state = {
   tab: 'market', // 'market' | 'club' | 'chats' | 'profile'
@@ -160,6 +160,9 @@ let toastTimer = null;
 let voiceRecorder = null;
 let voiceChunks = [];
 let voiceTickTimer = null;
+let sharedMicStream = null;
+let micIdleTimer = null;
+const loggedCallIds = new Set();
 let activeVoiceId = null;
 const voiceRates = {};
 
@@ -352,12 +355,53 @@ function closeAllModals() {
   if (hadListing) syncUrl();
 }
 
+async function acquireMicStream() {
+  clearTimeout(micIdleTimer);
+  micIdleTimer = null;
+  const alive = sharedMicStream?.getAudioTracks?.().filter((t) => t.readyState === 'live') || [];
+  if (alive.length > 0) {
+    alive.forEach((tr) => { tr.enabled = true; });
+    return sharedMicStream;
+  }
+  if (navigator.permissions?.query) {
+    try {
+      const perm = await navigator.permissions.query({ name: 'microphone' });
+      if (perm.state === 'denied') {
+        throw Object.assign(new Error('Микрофон запрещён'), { name: 'NotAllowedError' });
+      }
+    } catch (err) {
+      if (err?.name === 'NotAllowedError') throw err;
+    }
+  }
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    video: false,
+  });
+  sharedMicStream = stream;
+  return stream;
+}
+
+function parkMicStream(forceStop = false) {
+  clearTimeout(micIdleTimer);
+  micIdleTimer = null;
+  if (!sharedMicStream) return;
+  if (forceStop) {
+    try { sharedMicStream.getTracks().forEach((tr) => tr.stop()); } catch {}
+    sharedMicStream = null;
+    return;
+  }
+  try { sharedMicStream.getAudioTracks().forEach((tr) => { tr.enabled = false; }); } catch {}
+  micIdleTimer = setTimeout(() => {
+    if (!state.activeCall && !state.voiceRecording?.active) {
+      parkMicStream(true);
+    }
+  }, 180_000);
+}
+
 function releaseVoiceRecorder() {
   clearInterval(voiceTickTimer);
   voiceTickTimer = null;
-  try {
-    voiceRecorder?.stream?.getTracks?.().forEach((tr) => tr.stop());
-  } catch {}
+  parkMicStream(false);
   voiceRecorder = null;
 }
 
@@ -386,7 +430,7 @@ async function startVoiceRecording() {
     return;
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const stream = await acquireMicStream();
     const candidates = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
     const mimeType = candidates.find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
     voiceChunks = [];
@@ -486,14 +530,21 @@ function playTone(kind = 'msg') {
       osc.start(ctx.currentTime + startOffset);
       osc.stop(ctx.currentTime + startOffset + dur);
     };
-    if (kind === 'ring') {
-      playNote(523.25, 0, 0.22, 0.07);
-      playNote(659.25, 0.24, 0.28, 0.07);
+    if (kind === 'dial') {
+      playNote(425, 0, 0.95, 0.042);
+      playNote(440, 0.01, 0.92, 0.02);
+    } else if (kind === 'ring') {
+      playNote(523.25, 0, 0.22, 0.065);
+      playNote(659.25, 0.23, 0.22, 0.065);
+      playNote(783.99, 0.46, 0.30, 0.055);
+    } else if (kind === 'end') {
+      playNote(392, 0, 0.14, 0.045);
+      playNote(277.18, 0.15, 0.2, 0.04);
     } else {
       playNote(587.33, 0, 0.12, 0.045);
       playNote(880, 0.11, 0.16, 0.04);
     }
-    setTimeout(() => ctx.close().catch(() => {}), 800);
+    setTimeout(() => ctx.close().catch(() => {}), 1150);
   } catch {}
 }
 
@@ -566,8 +617,8 @@ function cleanupCall(closeModal = true) {
   callAddedCandidateKeys.clear();
   try { callPeerConn?.close(); } catch {}
   callPeerConn = null;
-  try { callLocalStream?.getTracks?.().forEach((tr) => tr.stop()); } catch {}
   callLocalStream = null;
+  parkMicStream(false);
   callRemoteStream = null;
   const audioEl = document.getElementById('call-remote-audio');
   if (audioEl) audioEl.srcObject = null;
@@ -696,6 +747,7 @@ function markCallConnected() {
   clearInterval(callRingTimer);
   callRingTimer = null;
   state.activeCall.status = 'active';
+  state.activeCall.wasActive = true;
   state.activeCall.seconds = 0;
   renderModals();
   clearInterval(callDurationTimer);
@@ -710,6 +762,21 @@ function markCallConnected() {
   }, 1000);
 }
 
+async function logCallToChat(callId, peerId, logStatus, durationSec = 0) {
+  if (!callId || !peerId || !state.user || loggedCallIds.has(callId)) return;
+  loggedCallIds.add(callId);
+  try {
+    const chat = await api.getOrCreateChat(state.user.id, peerId);
+    if (!chat?.id) return;
+    const msg = await api.sendText(chat.id, state.user.id, MessagePayload.encodeCall(logStatus, durationSec));
+    if (msg && state.activeChat?.chat?.id === chat.id && !state.chatMessages.some((m) => m.id === msg.id)) {
+      state.chatMessages.push(msg);
+      if (state.tab === 'chats') renderView();
+    }
+    loadChatsList();
+  } catch {}
+}
+
 function startActiveCallPolling(callId) {
   clearInterval(callPollTimer);
   callPollTimer = setInterval(async () => {
@@ -719,8 +786,15 @@ function startActiveCallPolling(callId) {
       if (!row) return;
       if (row.status === 'declined' || row.status === 'ended') {
         dismissedCallIds.add(callId);
+        loggedCallIds.add(callId);
+        playTone('end');
         showToast(row.status === 'declined' ? 'Собеседник отклонил звонок' : 'Звонок завершён');
         cleanupCall(true);
+        if (state.activeChat) {
+          state.chatMessages = await api.fetchMessages(state.activeChat.chat.id).catch(() => state.chatMessages);
+          renderMessagesPaneOnly();
+        }
+        loadChatsList();
         return;
       }
       const room = api.safeParseCallRoom(row.room);
@@ -756,10 +830,7 @@ async function startAudioCall(peerId) {
   }
   primeCallAudioElement();
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      video: false,
-    });
+    const stream = await acquireMicStream();
     callLocalStream = stream;
     const peer = state.profiles[peerId] || await api.fetchProfile(peerId);
     state.profiles[peer.id] = peer;
@@ -787,6 +858,7 @@ async function startAudioCall(peerId) {
       id: created.id,
       direction: 'out',
       status: 'ringing',
+      wasActive: false,
       peer,
       muted: false,
       speaker: true,
@@ -795,8 +867,9 @@ async function startAudioCall(peerId) {
     };
     triggerHaptic('medium');
     renderModals();
+    playTone('dial');
     clearInterval(callRingTimer);
-    callRingTimer = setInterval(() => playTone('ring'), 3200);
+    callRingTimer = setInterval(() => playTone('dial'), 3200);
     startActiveCallPolling(created.id);
   } catch (err) {
     cleanupCall(true);
@@ -816,10 +889,7 @@ async function acceptIncomingCall() {
   try {
     clearInterval(callRingTimer);
     callRingTimer = null;
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      video: false,
-    });
+    const stream = await acquireMicStream();
     callLocalStream = stream;
     c.status = 'connecting';
     renderModals();
@@ -856,12 +926,21 @@ async function acceptIncomingCall() {
 }
 
 async function endActiveCall(finalStatus = 'ended') {
-  const callId = state.activeCall?.id;
+  const c = state.activeCall;
+  const callId = c?.id;
+  const peerId = c?.peer?.id;
+  const wasActive = Boolean(c?.wasActive || c?.status === 'active');
+  const durationSec = Number(c?.seconds || 0);
   if (callId) {
     dismissedCallIds.add(callId);
     api.updateCallStatus(callId, finalStatus).catch(() => {});
   }
+  playTone('end');
   cleanupCall(true);
+  if (callId && peerId) {
+    const logStatus = finalStatus === 'declined' ? 'declined' : wasActive ? 'ended' : 'missed';
+    logCallToChat(callId, peerId, logStatus, wasActive ? durationSec : 0);
+  }
 }
 
 function toggleCallMute() {
@@ -1759,10 +1838,13 @@ function bindEvents() {
 
     const authBtn = t.closest('[data-open-auth]');
     if (authBtn) {
-      state.authModal = authBtn.getAttribute('data-open-auth');
+      const nextMode = authBtn.getAttribute('data-open-auth');
+      state.authModal = nextMode;
       state.authError = '';
-      state.authNotice = '';
-      state.pendingConfirmEmail = '';
+      if (nextMode !== 'confirm' && nextMode !== 'login') {
+        state.authNotice = '';
+        state.pendingConfirmEmail = '';
+      }
       renderModals();
       return;
     }
@@ -2444,6 +2526,7 @@ function bindEvents() {
     if (t.closest('[data-sign-out]')) {
       stopRealtimeTimers();
       stopVoiceRecording(false);
+      parkMicStream(true);
       await api.signOut();
       state.user = null;
       state.myProfile = null;
@@ -3006,9 +3089,9 @@ function bindEvents() {
         if (mode === 'register') {
           const res = await api.signUp(email, password, username);
           if (res.needsConfirmation) {
-            state.authModal = 'login';
+            state.authModal = 'confirm';
             state.pendingConfirmEmail = email;
-            state.authNotice = `Письмо со ссылкой подтверждения отправлено на ${email}. Откройте его, подтвердите почту и затем нажмите «Войти».`;
+            state.authNotice = '';
             showToast('Проверьте почту для подтверждения аккаунта');
             return;
           }
@@ -3030,9 +3113,43 @@ function bindEvents() {
         const msg = err.message || 'Ошибка авторизации';
         if (/email not confirmed/i.test(msg)) {
           state.pendingConfirmEmail = email;
-          state.authNotice = 'Сначала подтвердите email по ссылке из письма — можно отправить письмо повторно ниже.';
+          state.authNotice = 'Сначала подтвердите email кодом или ссылкой из письма.';
         }
         state.authError = msg;
+      } finally {
+        state.authBusy = false;
+        renderModals();
+      }
+      return;
+    }
+
+    if (form.matches('[data-submit-otp="1"]')) {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const token = String(fd.get('token') || '').trim();
+      const email = state.pendingConfirmEmail || state.authDraft?.email || '';
+      if (!email) {
+        state.authError = 'Введите email во вкладке входа';
+        renderModals();
+        return;
+      }
+      state.authBusy = true;
+      state.authError = '';
+      renderModals();
+      try {
+        state.user = await api.verifySignupOtp(email, token);
+        state.authModal = null;
+        state.authDraft = { email: '', username: '' };
+        state.authNotice = '';
+        state.pendingConfirmEmail = '';
+        await loadAccountData(state.user.id);
+        renderChrome();
+        renderModals();
+        await Promise.all([loadMarket(), loadClub()]);
+        if (state.tab === 'profile') await openProfile(state.user.id, false);
+        showToast('Почта подтверждена! Добро пожаловать в LotSell!');
+      } catch (err) {
+        state.authError = err.message || 'Неверный код подтверждения';
       } finally {
         state.authBusy = false;
         renderModals();
@@ -3319,6 +3436,10 @@ function bindEvents() {
 }
 
 // MARK: Boot
+window.addEventListener('pagehide', () => {
+  parkMicStream(true);
+});
+
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   state.deferredInstallPrompt = e;

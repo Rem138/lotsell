@@ -8,7 +8,7 @@ import {
   renderRichCaption,
   MessagePayload,
   parseListingSpecs,
-} from './config.js?v=13';
+} from './config.js?v=14';
 
 export const LS_MARK_SVG = `
 <svg class="brand-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -335,6 +335,25 @@ export function renderMessageBubble(msg, isOut, offerStatuses) {
           </div>
         `;
         break;
+      case 'call': {
+        const d = Math.max(0, Math.round(Number(p.duration) || 0));
+        const clock = `${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')}`;
+        const isMiss = p.status === 'declined' || (p.status === 'missed') || (d === 0 && p.status !== 'active');
+        const title = p.status === 'declined' ? 'Звонок отклонён' : d > 0 ? 'Аудиозвонок завершён' : 'Пропущенный звонок';
+        const sub = d > 0 ? `Длительность ${clock}` : p.status === 'declined' ? 'Собеседник не ответил' : 'Вызов не состоялся';
+        content = `
+          <div style="display:flex;align-items:center;gap:10px;min-width:190px;padding:2px 0;">
+            <span style="width:34px;height:34px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:${isMiss ? 'var(--coral-soft)' : 'var(--ok-soft)'};color:${isMiss ? 'var(--coral)' : 'var(--ok)'};flex-shrink:0;">
+              ${isMiss ? icons.phoneOff : icons.phone}
+            </span>
+            <div style="min-width:0;">
+              <div style="font-weight:600;font-size:13.5px;">${title}</div>
+              <div style="font-size:11.5px;opacity:.72;">${sub}</div>
+            </div>
+          </div>
+        `;
+        break;
+      }
       case 'location':
         content = `
           <a href="https://maps.google.com/?q=${encodeURIComponent(`${p.lat},${p.lon}`)}" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;">

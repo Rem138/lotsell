@@ -325,6 +325,16 @@ export const MessagePayload = {
     const sn = sanitizePayloadPart(snippet).slice(0, 60);
     return `↩︎ ${a}: ${sn}\n[[reply:${a}|${sn}]]\n${body}`;
   },
+  encodeCall(status = 'ended', duration = 0) {
+    const d = Math.max(0, Math.round(Number(duration) || 0));
+    const clock = `${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')}`;
+    const label = status === 'declined'
+      ? '📞 Звонок отклонён'
+      : d > 0
+      ? `📞 Аудиозвонок · ${clock}`
+      : '📞 Пропущенный звонок';
+    return `${label} [[call:${status}|${d}]]`;
+  },
   parse(raw) {
     if (!raw) return { type: 'text', text: '' };
     const s = String(raw);
@@ -375,6 +385,12 @@ export const MessagePayload = {
       return { type: 'location', lat: Number(lat), lon: Number(lon), title: title || 'Точка встречи' };
     }
 
+    const call = extract('call:');
+    if (call) {
+      const [status, duration] = call.split('|');
+      return { type: 'call', status: status || 'ended', duration: Number(duration) || 0 };
+    }
+
     const replyIdx = s.indexOf('[[reply:');
     if (replyIdx !== -1) {
       const end = s.indexOf(']]', replyIdx);
@@ -402,6 +418,11 @@ export const MessagePayload = {
       case 'escrow':
         return parsed.stage === 'reserved' ? '🛡 Бронь в Escrow' : '✓ Сделка завершена';
       case 'location': return `📍 ${parsed.title}`;
+      case 'call': {
+        const d = Math.max(0, Math.round(Number(parsed.duration) || 0));
+        if (parsed.status === 'declined') return '📞 Звонок отклонён';
+        return d > 0 ? `📞 Аудиозвонок · ${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')}` : '📞 Пропущенный звонок';
+      }
       case 'forwarded': return `↪︎ ${parsed.body || 'Пересланное сообщение'}`;
       case 'reply': return parsed.body || parsed.snippet;
       default: return parsed.text || 'Нет сообщений';

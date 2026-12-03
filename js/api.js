@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY, generateUuid, parseListingSpecs } from './config.js?v=13';
+import { SUPABASE_URL, SUPABASE_KEY, generateUuid, parseListingSpecs } from './config.js?v=14';
 
 const SESSION_STORAGE_KEY = 'lotsell.sb.session.v1';
 
@@ -208,16 +208,44 @@ export const api = {
         email,
         password,
         data: { username },
-        options: { emailRedirectTo: redirectTo },
       }),
     });
     if (!res.ok) throw new Error(extractApiError(data, res.status));
+    if (Array.isArray(data?.identities) && data.identities.length === 0) {
+      throw new Error('Аккаунт с таким email уже существует. Попробуйте войти.');
+    }
     const session = normalizeSession(data);
-    if (!session) {
-      return { user: data?.user || data, needsConfirmation: true, email };
+    const userObj = session?.user || data?.user || data;
+    const isConfirmed = Boolean(userObj?.email_confirmed_at || userObj?.confirmed_at);
+    if (!session || !isConfirmed) {
+      writeSession(null);
+      return { user: userObj, needsConfirmation: true, email };
     }
     writeSession(session);
     return { user: session.user, needsConfirmation: false, email };
+  },
+
+  async verifySignupOtp(email, token) {
+    const cleanToken = String(token || '').trim();
+    if (!cleanToken) throw new Error('Введите код из письма');
+    let resObj = await fetchJson(`${SUPABASE_URL}/auth/v1/verify`, {
+      method: 'POST',
+      headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'signup', email, token: cleanToken }),
+    });
+    if (!resObj.res.ok) {
+      const alt = await fetchJson(`${SUPABASE_URL}/auth/v1/verify`, {
+        method: 'POST',
+        headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'email', email, token: cleanToken }),
+      });
+      if (alt.res.ok) resObj = alt;
+    }
+    if (!resObj.res.ok) throw new Error(extractApiError(resObj.data, resObj.res.status));
+    const session = normalizeSession(resObj.data);
+    if (!session) throw new Error('Код подтверждён — теперь нажмите «Войти»');
+    writeSession(session);
+    return session.user;
   },
 
   async resendSignupEmail(email) {
@@ -231,7 +259,7 @@ export const api = {
       body: JSON.stringify({
         type: 'signup',
         email,
-        options: { emailRedirectTo: redirectTo },
+        email_redirect_to: redirectTo,
       }),
     });
     if (!res.ok) throw new Error(extractApiError(data, res.status));
