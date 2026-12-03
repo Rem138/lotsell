@@ -11,7 +11,7 @@ import {
   relativeTime,
   isOnlineRecently,
   MessagePayload,
-} from './config.js';
+} from './config.js?v=12';
 import {
   LS_MARK_SVG,
   icons,
@@ -20,7 +20,7 @@ import {
   renderListingCard,
   renderPostCard,
   renderMessageBubble,
-} from './ui-components.js';
+} from './ui-components.js?v=12';
 
 export function renderChatsView(state) {
   if (!state.user) {
@@ -1231,8 +1231,8 @@ export function renderSearchDrawer(state) {
   const quickShortcuts = [
     { cat: 'Одежда', group: 'Верхняя одежда', subcat: 'Куртки', label: 'Куртки и пуховики' },
     { cat: 'Одежда', group: 'Кофты и верх', subcat: 'Лонгсливы', label: 'Лонгсливы' },
-    { cat: 'Одежда', group: 'Верхняя одежда', subcat: 'Жилеты', label: 'Жилеты' },
     { cat: 'Одежда', group: 'Обувь', subcat: 'Кроссовки и кеды', label: 'Обувь · Кроссовки' },
+    { cat: 'Мото', group: 'Мотоциклы', subcat: '', label: 'Мотоциклы' },
     { cat: 'Запчасти', group: 'Колёса и шины', subcat: 'Диски', label: 'Диски и шины' },
     { cat: 'Запчасти', group: 'Двигатель и трансмиссия', subcat: '', label: 'Двигатель и КПП' },
     { cat: 'Техника', group: 'Смартфоны и гаджеты', subcat: '', label: 'Смартфоны и гаджеты' },

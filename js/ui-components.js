@@ -8,7 +8,7 @@ import {
   renderRichCaption,
   MessagePayload,
   parseListingSpecs,
-} from './config.js';
+} from './config.js?v=12';
 
 export const LS_MARK_SVG = `
 <svg class="brand-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -55,6 +55,7 @@ export const icons = {
   tag: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z"/><circle cx="7" cy="7" r="1.4" fill="currentColor"/></svg>`,
   chevronRight: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`,
   lock: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
+  zoom: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
 };
 
 export function renderAvatar(profile, size = 40) {
@@ -178,7 +179,7 @@ export function renderPostCard(post, author, attachedListing, state) {
       ${
         photos.length
           ? `<div class="post-carousel">
-              <img class="post-carousel-img" src="${currentImg}" alt="Фото поста" loading="lazy" />
+              <img class="post-carousel-img" src="${currentImg}" alt="Фото поста" loading="lazy" data-open-post-lightbox="${escapeHtml(post.id)}" />
               ${
                 photos.length > 1
                   ? `<button type="button" class="carousel-nav prev" data-slide-prev="${escapeHtml(post.id)}">${icons.back}</button>

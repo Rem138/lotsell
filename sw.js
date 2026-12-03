@@ -1,12 +1,10 @@
-const CACHE_NAME = 'lotsell-shell-v10';
+const CACHE_NAME = 'lotsell-shell-v12';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
   '/assets/logo-ls.svg',
   '/assets/icon-512.svg',
-  '/css/tokens.css',
-  '/css/app.css',
 ];
 
 self.addEventListener('install', (event) => {
@@ -33,13 +31,16 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(() => caches.match('/index.html'))
+      fetch(new Request(request, { cache: 'no-cache' })).catch(() => caches.match('/index.html'))
     );
     return;
   }
 
+  const isCode = url.pathname.endsWith('.js') || url.pathname.endsWith('.css') || url.pathname.endsWith('.html');
+  const netPromise = isCode ? fetch(request.url, { cache: 'no-cache' }) : fetch(request);
+
   event.respondWith(
-    fetch(request)
+    netPromise
       .then((res) => {
         if (res.ok && res.type === 'basic') {
           const copy = res.clone();

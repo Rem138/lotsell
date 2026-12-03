@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY, generateUuid, parseListingSpecs } from './config.js';
+import { SUPABASE_URL, SUPABASE_KEY, generateUuid, parseListingSpecs } from './config.js?v=12';
 
 const SESSION_STORAGE_KEY = 'lotsell.sb.session.v1';
 
@@ -438,6 +438,7 @@ export const api = {
     });
     if (category && category !== 'Все') {
       if (category === 'Одежда') p.set('category', 'in.(Одежда,Обувь)');
+      else if (category === 'Мото') p.set('category', 'in.(Мото,Авто)');
       else p.set('category', `eq.${category}`);
     }
     if (query.trim()) {
@@ -457,6 +458,14 @@ export const api = {
 
     const { data } = await rest(`listings?${p}`);
     let list = (data || []).slice();
+    if (category === 'Мото') {
+      list = list.filter((x) => {
+        if (x.category === 'Мото') return true;
+        return parseListingSpecs(x).group === 'Мото и спецтехника';
+      });
+    } else if (category === 'Авто') {
+      list = list.filter((x) => parseListingSpecs(x).group !== 'Мото и спецтехника');
+    }
     if (group || subcat) {
       list = list.filter((x) => {
         const parsed = parseListingSpecs(x);

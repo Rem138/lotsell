@@ -10,16 +10,17 @@ import {
   escapeHtml,
   MessagePayload,
   compressImageFile,
-} from './config.js';
-import { api } from './api.js';
-import { LS_MARK_SVG, icons, renderAvatar, renderTrustPill, renderMessageBubble } from './ui-components.js';
+} from './config.js?v=12';
+import { api } from './api.js?v=12';
+import { LS_MARK_SVG, icons, renderAvatar, renderTrustPill, renderMessageBubble } from './ui-components.js?v=12';
 import {
   renderMarketView,
   renderClubView,
   renderListingModal,
   renderCommentsModal,
   renderStoryModal,
-} from './views-market-club.js';
+  renderLightboxModal,
+} from './views-market-club.js?v=12';
 import {
   renderChatsView,
   renderProfileView,
@@ -35,7 +36,7 @@ import {
   renderCallModal,
   renderSettingsModal,
   renderSearchDrawer,
-} from './views-chats-profile.js';
+} from './views-chats-profile.js?v=12';
 
 const state = {
   tab: 'market', // 'market' | 'club' | 'chats' | 'profile'
@@ -103,6 +104,7 @@ const state = {
   isAdmin: false,
 
   listingModal: null,
+  lightboxModal: null,
   commentsModal: null,
   storyModal: null,
   authModal: null,
@@ -202,6 +204,7 @@ function syncSearchInputsUI(sourceEl = null) {
 
 function clearModalState() {
   state.listingModal = null;
+  state.lightboxModal = null;
   state.commentsModal = null;
   state.storyModal = null;
   state.authModal = null;
@@ -1048,7 +1051,8 @@ function renderModals() {
     renderNotificationsModal(state) +
     renderVerifyRequestModal(state) +
     renderAdminModal(state) +
-    renderCallModal(state);
+    renderCallModal(state) +
+    renderLightboxModal(state);
 }
 
 function scrollMessagesToBottom() {
@@ -2119,6 +2123,65 @@ function bindEvents() {
       return;
     }
 
+    const detStepBtn = t.closest('[data-detail-photo-step]');
+    if (detStepBtn && state.listingModal) {
+      const photos = Array.isArray(state.listingModal.listing.photos) ? state.listingModal.listing.photos : [];
+      if (photos.length > 1) {
+        const step = Number(detStepBtn.getAttribute('data-detail-photo-step')) || 1;
+        state.listingModal.photoIdx = (state.listingModal.photoIdx + step + photos.length) % photos.length;
+        renderModals();
+      }
+      return;
+    }
+
+    const openLbBtn = t.closest('[data-open-lightbox]');
+    if (openLbBtn && state.listingModal) {
+      const photos = Array.isArray(state.listingModal.listing.photos) ? state.listingModal.listing.photos : [];
+      if (photos.length) {
+        const idx = Number(openLbBtn.getAttribute('data-open-lightbox')) || 0;
+        state.lightboxModal = { photos, index: idx, title: state.listingModal.listing.title };
+        renderModals();
+      }
+      return;
+    }
+
+    const openPostLbBtn = t.closest('[data-open-post-lightbox]');
+    if (openPostLbBtn) {
+      const pid = openPostLbBtn.getAttribute('data-open-post-lightbox');
+      const post = state.posts.find((x) => x.id === pid) || state.profileView?.posts?.find((x) => x.id === pid);
+      if (post) {
+        const photos = Array.isArray(post.photos) && post.photos.length ? post.photos : post.photo_url ? [post.photo_url] : [];
+        if (photos.length) {
+          const slideIdx = state.postSlides[pid] || 0;
+          state.lightboxModal = { photos, index: slideIdx, title: 'Фото из Шоурума' };
+          renderModals();
+        }
+      }
+      return;
+    }
+
+    if (t.closest('[data-close-lightbox]') || (t.hasAttribute?.('data-lightbox-backdrop') && !t.closest('.lightbox-img'))) {
+      state.lightboxModal = null;
+      renderModals();
+      return;
+    }
+
+    const lbStepBtn = t.closest('[data-lightbox-step]');
+    if (lbStepBtn && state.lightboxModal?.photos?.length) {
+      const step = Number(lbStepBtn.getAttribute('data-lightbox-step')) || 1;
+      const n = state.lightboxModal.photos.length;
+      state.lightboxModal.index = (state.lightboxModal.index + step + n) % n;
+      renderModals();
+      return;
+    }
+
+    const lbIdxBtn = t.closest('[data-lightbox-index]');
+    if (lbIdxBtn && state.lightboxModal) {
+      state.lightboxModal.index = Number(lbIdxBtn.getAttribute('data-lightbox-index')) || 0;
+      renderModals();
+      return;
+    }
+
     const msgSellerBtn = t.closest('[data-message-seller]');
     if (msgSellerBtn && state.listingModal) {
       await startChatWithUser(state.listingModal.listing.user_id, state.listingModal.listing);
@@ -2709,9 +2772,23 @@ function bindEvents() {
       else renderModals();
       return;
     }
-    if (e.key === 'Escape' && (state.searchDrawerOpen || document.querySelector('.modal-backdrop'))) {
-      closeAllModals();
-      renderChrome();
+    if (e.key === 'Escape') {
+      if (state.lightboxModal) {
+        state.lightboxModal = null;
+        renderModals();
+        return;
+      }
+      if (state.searchDrawerOpen || document.querySelector('.modal-backdrop')) {
+        closeAllModals();
+        renderChrome();
+        return;
+      }
+    }
+    if (state.lightboxModal?.photos?.length > 1 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const step = e.key === 'ArrowLeft' ? -1 : 1;
+      const n = state.lightboxModal.photos.length;
+      state.lightboxModal.index = (state.lightboxModal.index + step + n) % n;
+      renderModals();
       return;
     }
     if (e.target.matches('[data-composer-input="1"]') && e.key === 'Enter' && !e.shiftKey) {

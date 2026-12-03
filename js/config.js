@@ -1,14 +1,18 @@
 export const SUPABASE_URL = 'https://wmglxhpcecuebprjgkcg.supabase.co';
 export const SUPABASE_KEY = 'sb_publishable_xEhR4y8xup9GgPg7lKBC7A_ga4rYMEM';
 
-export const CATEGORIES = ['Все', 'Авто', 'Запчасти', 'Техника', 'Одежда', 'Аксессуары'];
+export const CATEGORIES = ['Все', 'Авто', 'Мото', 'Запчасти', 'Техника', 'Одежда', 'Аксессуары'];
 export const POSTABLE_CATEGORIES = CATEGORIES.slice(1);
 
 export const CATALOG_TREE = {
   'Авто': {
     'Легковые': ['Седаны и лифтбеки', 'Купе и спорткары', 'Кроссоверы и внедорожники', 'Универсалы и хэтчбеки', 'Классика и янгтаймеры'],
-    'Мото и спецтехника': ['Мотоциклы', 'Квадроциклы и багги', 'Электротранспорт'],
     'Коммерческий транспорт': ['Микроавтобусы', 'Фургоны и пикапы'],
+  },
+  'Мото': {
+    'Мотоциклы': ['Спортбайки', 'Нейкеды и стритфайтеры', 'Круизеры и чопперы', 'Эндуро и кросс', 'Туристические'],
+    'Скутеры и питбайки': ['Макси-скутеры', 'Питбайки', 'Электромотоциклы'],
+    'Квадроциклы и снегоходы': ['Квадроциклы', 'Багги', 'Снегоходы'],
   },
   'Запчасти': {
     'Двигатель и трансмиссия': ['Двигатель в сборе', 'КПП и сцепление', 'Турбины и впуск', 'Выхлопная система', 'Охлаждение'],
@@ -46,6 +50,14 @@ export const CATEGORY_SPECS = {
     { key: 'drive', label: 'Привод', options: ['', 'Полный', 'Задний', 'Передний'] },
     { key: 'vin', label: 'VIN / Кузов', placeholder: 'WP0AB2A9...' },
     { key: 'condition', label: 'Состояние', options: ['', 'Как новый', 'Отличное', 'Хорошее', 'Требует внимания'] },
+  ],
+  'Мото': [
+    { key: 'brand', label: 'Марка и модель', placeholder: 'Ducati Panigale V4' },
+    { key: 'year', label: 'Год выпуска', placeholder: '2022' },
+    { key: 'engine_cc', label: 'Объём двигателя, см³', placeholder: '998' },
+    { key: 'mileage', label: 'Пробег, км / моточасы', placeholder: '4 800' },
+    { key: 'vin', label: 'VIN / Номер рамы', placeholder: 'ZDM...' },
+    { key: 'condition', label: 'Состояние', options: ['', 'Как новый', 'Отличное', 'Хорошее', 'После падения / ремонт'] },
   ],
   'Запчасти': [
     { key: 'part_brand', label: 'Бренд / Производитель', placeholder: 'Brembo / HRE / OEM' },
@@ -100,6 +112,7 @@ export function getSubcatsForGroup(category, group) {
 export function specialLabel(category) {
   switch (category) {
     case 'Авто': return 'VIN / Кузов';
+    case 'Мото': return 'VIN / Номер рамы';
     case 'Запчасти': return 'OEM / Артикул';
     case 'Техника': return 'IMEI / Серийный номер';
     case 'Одежда': return 'Размер (size)';

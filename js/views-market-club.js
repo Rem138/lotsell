@@ -8,14 +8,14 @@ import {
   getGroupsForCategory,
   getSubcatsForGroup,
   parseListingSpecs,
-} from './config.js';
+} from './config.js?v=12';
 import {
   icons,
   renderAvatar,
   renderTrustPill,
   renderListingCard,
   renderPostCard,
-} from './ui-components.js';
+} from './ui-components.js?v=12';
 
 export function renderShowcaseHero(state) {
   if (state.user || state.heroDismissed) return '';
@@ -423,7 +423,15 @@ export function renderListingModal(state) {
               <div class="detail-gallery">
                 ${
                   activePhoto
-                    ? `<img src="${activePhoto}" alt="${escapeHtml(listing.title)}" />`
+                    ? `<img src="${activePhoto}" alt="${escapeHtml(listing.title)}" data-open-lightbox="${photoIdx}" />
+                       <button type="button" class="gallery-zoom-hint" data-open-lightbox="${photoIdx}" title="Открыть фото полностью">${icons.zoom}</button>
+                       ${
+                         photos.length > 1
+                           ? `<button type="button" class="carousel-nav prev" data-detail-photo-step="-1">${icons.back}</button>
+                              <button type="button" class="carousel-nav next" data-detail-photo-step="1" style="transform:translateY(-50%) rotate(180deg);">${icons.back}</button>
+                              <div class="gallery-count-pill">${photoIdx + 1} / ${photos.length}</div>`
+                           : ''
+                       }`
                     : `<div class="listing-placeholder">${icons.image}<span>Фото не добавлено</span></div>`
                 }
               </div>
@@ -613,6 +621,49 @@ export function renderStoryModal(state) {
           ${sm.index < sm.group.items.length - 1 ? `<button type="button" class="carousel-nav next" data-story-next="1" style="transform:translateY(-50%) rotate(180deg);">${icons.back}</button>` : ''}
         </div>
       </div>
+    </div>
+  `;
+}
+
+export function renderLightboxModal(state) {
+  const lb = state.lightboxModal;
+  if (!lb || !lb.photos?.length) return '';
+  const idx = Math.max(0, Math.min(lb.photos.length - 1, lb.index || 0));
+  const currentUrl = safeUrl(lb.photos[idx]);
+  return `
+    <div class="lightbox-backdrop" data-lightbox-backdrop="1">
+      <div class="lightbox-top">
+        <div style="min-width:0;">
+          <div style="font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(lb.title || 'Просмотр фото')}</div>
+          <div style="font-size:12px;opacity:.65;font-variant-numeric:tabular-nums;">${idx + 1} из ${lb.photos.length}</div>
+        </div>
+        <button type="button" class="icon-btn" style="width:36px;height:36px;background:rgba(255,255,255,0.14);border:0;color:#fff;" data-close-lightbox="1" title="Закрыть">${icons.close}</button>
+      </div>
+
+      <div class="lightbox-stage" data-lightbox-backdrop="1">
+        <img class="lightbox-img" src="${currentUrl}" alt="${escapeHtml(lb.title || '')}" />
+        ${
+          lb.photos.length > 1
+            ? `<button type="button" class="lightbox-nav prev" data-lightbox-step="-1" title="Предыдущее фото">${icons.back}</button>
+               <button type="button" class="lightbox-nav next" data-lightbox-step="1" style="transform:translateY(-50%) rotate(180deg);" title="Следующее фото">${icons.back}</button>`
+            : ''
+        }
+      </div>
+
+      ${
+        lb.photos.length > 1
+          ? `<div class="lightbox-thumbs">
+               ${lb.photos
+                 .map(
+                   (u, i) => `
+                 <button type="button" class="lightbox-thumb ${i === idx ? 'active' : ''}" data-lightbox-index="${i}">
+                   <img src="${safeUrl(u)}" alt="" />
+                 </button>`
+                 )
+                 .join('')}
+             </div>`
+          : '<div></div>'
+      }
     </div>
   `;
 }
