@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY, generateUuid } from './config.js';
+import { SUPABASE_URL, SUPABASE_KEY, generateUuid, parseListingSpecs } from './config.js';
 
 const SESSION_STORAGE_KEY = 'lotsell.sb.session.v1';
 
@@ -324,6 +324,26 @@ export const api = {
     return map;
   },
 
+  async fetchReviewStatsByIds(sellerIds) {
+    const unique = [...new Set((sellerIds || []).filter(Boolean).map((x) => String(x).toLowerCase()))];
+    if (!unique.length) return {};
+    const p = new URLSearchParams({ select: 'seller_id,rating', seller_id: encodeIn(unique) });
+    const { data } = await rest(`reviews?${p}`).catch(() => ({ data: [] }));
+    const acc = {};
+    for (const id of unique) acc[id] = { sum: 0, count: 0 };
+    for (const row of data || []) {
+      const sid = String(row.seller_id || '').toLowerCase();
+      if (!acc[sid]) acc[sid] = { sum: 0, count: 0 };
+      acc[sid].sum += Number(row.rating || 0);
+      acc[sid].count += 1;
+    }
+    const out = {};
+    for (const [sid, s] of Object.entries(acc)) {
+      out[sid] = { count: s.count, avg: s.count ? s.sum / s.count : null };
+    }
+    return out;
+  },
+
   async fetchProfileByUsername(username) {
     const clean = String(username || '').replace(/^@+/, '').trim().toLowerCase();
     if (!clean) return null;
@@ -390,18 +410,18 @@ export const api = {
   },
 
   // MARK: Listings
-  async fetchListings({ category = 'Все', query = '', city = '', minPrice = 0, maxPrice = 0, sort = 'newest', verifiedOnly = false, sellerIds = [] } = {}) {
+  async fetchListings({ category = 'Все', group = '', subcat = '', query = '', city = '', minPrice = 0, maxPrice = 0, sort = 'newest', verifiedOnly = false, sellerIds = [] } = {}) {
     const p = new URLSearchParams({
       select: '*',
       status: 'in.(active,reserved)',
       order: 'created_at.desc',
-      limit: '120',
+      limit: '200',
     });
     if (category && category !== 'Все') p.set('category', `eq.${category}`);
     if (query.trim()) {
       const safe = query.trim().replace(/^@+/, '').replaceAll('"', '').replaceAll(',', ' ');
       const sellerClause = sellerIds?.length ? `,user_id.in.(${sellerIds.join(',')})` : '';
-      p.set('or', `(title.ilike."*${safe}*",description.ilike."*${safe}*",city.ilike."*${safe}*"${sellerClause})`);
+      p.set('or', `(title.ilike."*${safe}*",description.ilike."*${safe}*",city.ilike."*${safe}*",special_field.ilike."*${safe}*"${sellerClause})`);
     }
     if (city.trim()) p.set('city', `ilike.*${city.trim()}*`);
     if (minPrice > 0 && maxPrice > 0) {
@@ -415,6 +435,14 @@ export const api = {
 
     const { data } = await rest(`listings?${p}`);
     let list = (data || []).slice();
+    if (group || subcat) {
+      list = list.filter((x) => {
+        const parsed = parseListingSpecs(x);
+        if (group && parsed.group !== group) return false;
+        if (subcat && parsed.subcat !== subcat) return false;
+        return true;
+      });
+    }
     if (verifiedOnly && list.length) {
       const owners = await api.fetchProfilesByIds(list.map((x) => x.user_id));
       list = list.filter((x) => Boolean(owners[String(x.user_id).toLowerCase()]?.verified));
@@ -1117,7 +1145,9 @@ export const api = {
 
   // MARK: Search Listings with Sellers
   async searchListingsWithSellers(query) {
-    const listings = await api.fetchListings({ query: String(query || '').trim() });
+    const clean = String(query || '').trim();
+    const matchedUsers = clean ? await api.searchUsers(clean) : [];
+    const listings = await api.fetchListings({ query: clean, sellerIds: matchedUsers.map((u) => u.id) });
     const top = listings.slice(0, 24);
     const profiles = await api.fetchProfilesByIds(top.map((l) => l.user_id));
     return top.map((listing) => ({

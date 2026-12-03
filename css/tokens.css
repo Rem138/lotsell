@@ -49,6 +49,8 @@
   --warn-soft: rgba(180, 83, 9, 0.11);
   --danger: #DC2626;
   --danger-soft: rgba(220, 38, 38, 0.10);
+  --coral: #FF4D58;
+  --coral-soft: rgba(255, 77, 88, 0.13);
   --verified: #2563EB;
   --verified-soft: rgba(37, 99, 235, 0.10);
 
@@ -92,6 +94,8 @@
   --warn-soft: rgba(245, 158, 11, 0.15);
   --danger: #EF4444;
   --danger-soft: rgba(239, 68, 68, 0.15);
+  --coral: #FF5A5F;
+  --coral-soft: rgba(255, 90, 95, 0.16);
   --verified: #60A5FA;
   --verified-soft: rgba(96, 165, 250, 0.14);
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lotsell-shell-v8';
+const CACHE_NAME = 'lotsell-shell-v9';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

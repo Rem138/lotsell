@@ -1,17 +1,197 @@
 export const SUPABASE_URL = 'https://wmglxhpcecuebprjgkcg.supabase.co';
 export const SUPABASE_KEY = 'sb_publishable_xEhR4y8xup9GgPg7lKBC7A_ga4rYMEM';
 
-export const CATEGORIES = ['Все', 'Авто', 'Запчасти', 'Техника', 'Номера/SIM', 'Одежда'];
+export const CATEGORIES = ['Все', 'Авто', 'Запчасти', 'Техника', 'Одежда', 'Обувь', 'Аксессуары'];
 export const POSTABLE_CATEGORIES = CATEGORIES.slice(1);
+
+export const CATALOG_TREE = {
+  'Авто': {
+    'Легковые': ['Седаны и лифтбеки', 'Купе и спорткары', 'Кроссоверы и внедорожники', 'Универсалы и хэтчбеки', 'Классика и янгтаймеры'],
+    'Мото и спецтехника': ['Мотоциклы', 'Квадроциклы и багги', 'Электротранспорт'],
+    'Коммерческий транспорт': ['Микроавтобусы', 'Фургоны и пикапы'],
+  },
+  'Запчасти': {
+    'Двигатель и трансмиссия': ['Двигатель в сборе', 'КПП и сцепление', 'Турбины и впуск', 'Выхлопная система', 'Охлаждение'],
+    'Ходовая и тормоза': ['Тормозная система', 'Амортизаторы и пневма', 'Рычаги и приводы', 'Рулевое управление'],
+    'Колёса и шины': ['Диски', 'Шины', 'Колёса в сборе', 'Проставки и крепёж'],
+    'Кузов и салон': ['Оптика и фары', 'Бамперы и обвесы', 'Кузовные элементы', 'Сиденья и руль', 'Элементы салона'],
+    'Электрика и мультимедиа': ['ЭБУ и датчики', 'Мультимедиа и приборки', 'Генераторы и стартеры'],
+  },
+  'Техника': {
+    'Смартфоны и гаджеты': ['Смартфоны', 'Планшеты', 'Смарт-часы', 'Наушники и аудио'],
+    'Компьютеры и периферия': ['Ноутбуки', 'Моноблоки и ПК', 'Мониторы', 'Комплектующие'],
+    'Фото, видео и консоли': ['Игровые приставки', 'Камеры и объективы', 'Дроны'],
+  },
+  'Одежда': {
+    'Верхняя одежда': ['Куртки', 'Жилеты', 'Пуховики', 'Пальто и плащи', 'Ветровки и бомберы'],
+    'Кофты и верх': ['Лонгсливы', 'Худи и свитшоты', 'Футболки и поло', 'Рубашки', 'Свитеры и кардиганы'],
+    'Низ': ['Джинсы', 'Брюки и карго', 'Спортивные штаны', 'Шорты'],
+    'Комплекты и спорт': ['Спортивные костюмы', 'Термобельё', 'Трикотаж и комбинезоны'],
+  },
+  'Обувь': {
+    'Кроссовки и кеды': ['Лайфстайл', 'Беговые и трекинг', 'Высокие кроссовки и кеды'],
+    'Ботинки и классика': ['Ботинки и челси', 'Лоферы и дерби', 'Сапоги и берцы'],
+    'Летняя и домашняя': ['Мюли и клоги', 'Сланцы и сандалии'],
+  },
+  'Аксессуары': {
+    'Часы и украшения': ['Наручные часы', 'Браслеты и кольца', 'Цепи и подвески'],
+    'Сумки и багаж': ['Сумки через плечо', 'Рюкзаки', 'Дорожные сумки', 'Кошельки и картхолдеры'],
+    'Очки и головные уборы': ['Солнцезащитные очки', 'Кепки и панамы', 'Шапки, шарфы и перчатки'],
+  },
+};
+
+export const CATEGORY_SPECS = {
+  'Авто': [
+    { key: 'brand', label: 'Марка и модель', placeholder: 'Porsche 911 Carrera S' },
+    { key: 'year', label: 'Год выпуска', placeholder: '2021' },
+    { key: 'mileage', label: 'Пробег, км', placeholder: '34 000' },
+    { key: 'engine', label: 'Двигатель', placeholder: '3.0 л · 450 л.с.' },
+    { key: 'transmission', label: 'Коробка (КПП)', options: ['', 'Автомат', 'Робот', 'Механика', 'Вариатор'] },
+    { key: 'drive', label: 'Привод', options: ['', 'Полный', 'Задний', 'Передний'] },
+    { key: 'vin', label: 'VIN / Кузов', placeholder: 'WP0AB2A9...' },
+    { key: 'condition', label: 'Состояние', options: ['', 'Как новый', 'Отличное', 'Хорошее', 'Требует внимания'] },
+  ],
+  'Запчасти': [
+    { key: 'part_brand', label: 'Бренд / Производитель', placeholder: 'Brembo / HRE / OEM' },
+    { key: 'oem', label: 'OEM / Артикул', placeholder: '4M0615107...' },
+    { key: 'fitment', label: 'Совместимость (модель/кузов)', placeholder: 'BMW G20 / G80, Porsche 992' },
+    { key: 'origin', label: 'Тип детали', options: ['', 'Оригинал', 'Тюнинг / Спорт', 'Аналог'] },
+    { key: 'condition', label: 'Состояние', options: ['', 'Новое', 'Снято с нового авто', 'Б/у оригинал', 'Восстановлено'] },
+  ],
+  'Техника': [
+    { key: 'brand', label: 'Бренд и модель', placeholder: 'Apple iPhone 16 Pro' },
+    { key: 'storage', label: 'Память / Конфигурация', placeholder: '256 GB / 16 GB RAM' },
+    { key: 'serial', label: 'IMEI / Серийный номер', placeholder: 'По желанию' },
+    { key: 'condition', label: 'Состояние', options: ['', 'Новое (запечатано)', 'Как новое', 'Отличное', 'Хорошее'] },
+    { key: 'bundle', label: 'Комплектация', placeholder: 'Коробка, чек, кабель' },
+  ],
+  'Одежда': [
+    { key: 'brand', label: 'Бренд', placeholder: "Stone Island / Arc'teryx" },
+    { key: 'size', label: 'Размер', placeholder: 'L / 50 / Oversize' },
+    { key: 'fit', label: 'Посадка / Крой', options: ['', 'Стандартная', 'Оверсайз', 'Приталенная', 'Укороченная'] },
+    { key: 'material', label: 'Материал', placeholder: '100% хлопок / Gore-Tex' },
+    { key: 'color', label: 'Цвет', placeholder: 'Чёрный / Графит' },
+    { key: 'condition', label: 'Состояние', options: ['', 'Новое с бирками', 'Новое без бирок', 'Отличное', 'Хорошее'] },
+  ],
+  'Обувь': [
+    { key: 'brand', label: 'Бренд и силуэт', placeholder: 'New Balance 991v2' },
+    { key: 'size', label: 'Размер (EU / US / см)', placeholder: '42 EU / 26.5 см' },
+    { key: 'color', label: 'Расцветка', placeholder: 'Nimbus Cloud / Cream' },
+    { key: 'material', label: 'Материалы', placeholder: 'Замша, сетка, кожа' },
+    { key: 'condition', label: 'Состояние', options: ['', 'Новые в коробке (DS)', 'Примерялись', 'Отличное', 'Хорошее'] },
+  ],
+  'Аксессуары': [
+    { key: 'brand', label: 'Бренд', placeholder: 'Oakley / Bottega Veneta / Omega' },
+    { key: 'size', label: 'Размер / Габариты', placeholder: 'One Size / 40 мм' },
+    { key: 'material', label: 'Материал', placeholder: 'Натуральная кожа / Титан / Сталь' },
+    { key: 'condition', label: 'Состояние', options: ['', 'Новое (полный комплект)', 'Как новое', 'Хорошее'] },
+    { key: 'auth', label: 'Документы / Легит', placeholder: 'Коробка, пыльник, чек' },
+  ],
+};
+
+export function getGroupsForCategory(category) {
+  const node = CATALOG_TREE[category];
+  return node ? Object.keys(node) : [];
+}
+
+export function getSubcatsForGroup(category, group) {
+  const node = CATALOG_TREE[category];
+  if (!node) return [];
+  if (group && node[group]) return node[group];
+  return Object.values(node).flat();
+}
 
 export function specialLabel(category) {
   switch (category) {
-    case 'Авто': return 'VIN';
-    case 'Запчасти': return 'OEM';
-    case 'Техника': return 'IMEI';
+    case 'Авто': return 'VIN / Кузов';
+    case 'Запчасти': return 'OEM / Артикул';
+    case 'Техника': return 'IMEI / Серийный номер';
     case 'Одежда': return 'Размер (size)';
-    default: return 'Номер / оператор';
+    case 'Обувь': return 'Размер (EU/US)';
+    case 'Аксессуары': return 'Бренд / Материал';
+    default: return 'Детали';
   }
+}
+
+export function encodeListingSpecs({ group = '', subcat = '', specs = {} } = {}) {
+  const cleanSpecs = {};
+  for (const [k, val] of Object.entries(specs || {})) {
+    const v = String(val || '').trim();
+    if (v) cleanSpecs[k] = v;
+  }
+  const g = String(group || '').trim();
+  const s = String(subcat || '').trim();
+  if (!g && !s && !Object.keys(cleanSpecs).length) return null;
+  return `LS2::${JSON.stringify({ g, s, v: cleanSpecs })}`;
+}
+
+export function parseListingSpecs(listing) {
+  const raw = String(listing?.special_field || '').trim();
+  const cat = listing?.category || '';
+  if (!raw) return { group: '', subcat: '', specs: [], rawMap: {} };
+
+  if (raw.startsWith('LS2::')) {
+    try {
+      const obj = JSON.parse(raw.slice(5));
+      const defs = CATEGORY_SPECS[cat] || [];
+      const rawMap = obj?.v && typeof obj.v === 'object' ? obj.v : {};
+      const specs = [];
+      const seen = new Set();
+      for (const def of defs) {
+        const val = String(rawMap[def.key] || '').trim();
+        if (val) {
+          specs.push({ key: def.key, label: def.label, value: val });
+          seen.add(def.key);
+        }
+      }
+      for (const [k, val] of Object.entries(rawMap)) {
+        const s = String(val || '').trim();
+        if (s && !seen.has(k)) specs.push({ key: k, label: k, value: s });
+      }
+      return {
+        group: String(obj?.g || ''),
+        subcat: String(obj?.s || ''),
+        specs,
+        rawMap,
+      };
+    } catch {}
+  }
+
+  return {
+    group: '',
+    subcat: '',
+    specs: [{ key: 'legacy', label: specialLabel(cat), value: raw }],
+    rawMap: { legacy: raw },
+  };
+}
+
+export function loadPrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('lotsell.prefs') || '{}');
+    return {
+      haptics: raw.haptics !== false,
+      sounds: raw.sounds !== false,
+    };
+  } catch {
+    return { haptics: true, sounds: true };
+  }
+}
+
+export function savePrefs(prefs) {
+  try {
+    localStorage.setItem('lotsell.prefs', JSON.stringify(prefs));
+  } catch {}
+}
+
+export function triggerHaptic(kind = 'light') {
+  try {
+    const prefs = loadPrefs();
+    if (!prefs.haptics) return;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      const pattern = kind === 'heavy' ? [18, 25, 18] : kind === 'medium' ? 14 : 8;
+      navigator.vibrate(pattern);
+    }
+  } catch {}
 }
 
 export function generateUuid() {

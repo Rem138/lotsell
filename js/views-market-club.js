@@ -4,8 +4,10 @@ import {
   safeUrl,
   formatPrice,
   relativeTime,
-  specialLabel,
   isOnlineRecently,
+  getGroupsForCategory,
+  getSubcatsForGroup,
+  parseListingSpecs,
 } from './config.js';
 import {
   icons,
@@ -24,7 +26,7 @@ export function renderShowcaseHero(state) {
         <div class="hero-eyebrow">${icons.shield} Приватный маркетплейс и шоурум</div>
         <h1 class="hero-title">LotSell — редкие лоты, шоурум и сделки без шума</h1>
         <p class="hero-desc">
-          Минималистичная платформа для редких авто, запчастей, техники, номеров и одежды.
+          Минималистичная платформа для редких авто, запчастей, техники, одежды, обуви и аксессуаров.
           Обзоры и дропы в Шоуруме, паспорт доверия каждого продавца и прямые чаты с предложением цены.
         </p>
         <div class="hero-actions">
@@ -68,29 +70,52 @@ function renderMobileSearchBox(state, placeholder) {
   `;
 }
 
+function renderSmartPromptBanner(state) {
+  if (state.smartPromptDismissed) return '';
+  const hasPushApi = typeof Notification !== 'undefined' && window.isSecureContext;
+  const needsPush = hasPushApi && Notification.permission === 'default';
+  if (!needsPush && state.smartPromptConfigured) return '';
+  return `
+    <div class="smart-prompt-banner">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+        <span class="icon-btn" style="flex-shrink:0;">${icons.bell}</span>
+        <div style="min-width:0;">
+          <div style="font-size:13.5px;font-weight:600;">Уведомления и тактильный отклик</div>
+          <div style="font-size:12px;color:var(--text-2);">Мгновенные оповещения о новых сообщениях и мягкий отклик интерфейса</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-shrink:0;">
+        <button type="button" class="btn btn-primary btn-sm" data-enable-smart-prefs="1">Включить</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-dismiss-smart-prefs="1">Не сейчас</button>
+      </div>
+    </div>
+  `;
+}
+
 export function renderMarketView(state) {
   const f = state.marketFilters;
-  const hasFilters = Boolean(state.searchQuery.trim() || f.category !== 'Все' || f.city.trim() || f.minPrice || f.maxPrice || f.verifiedOnly);
+  const groups = f.category !== 'Все' ? getGroupsForCategory(f.category) : [];
+  const subcats = f.category !== 'Все' && f.group ? getSubcatsForGroup(f.category, f.group) : [];
+  const advCount = (f.city.trim() ? 1 : 0) + (f.minPrice ? 1 : 0) + (f.maxPrice ? 1 : 0) + (f.verifiedOnly ? 1 : 0);
+  const hasFilters = Boolean(state.searchQuery.trim() || f.category !== 'Все' || f.group || f.subcat || advCount > 0);
   return `
     ${renderShowcaseHero(state)}
-    ${renderMobileSearchBox(state, 'Поиск объявлений…')}
+    ${renderSmartPromptBanner(state)}
+    ${renderMobileSearchBox(state, 'Поиск объявлений и @юзернеймов…')}
 
-    <div class="filter-toolbar">
+    <div class="filter-toolbar" style="margin-bottom:${groups.length || state.marketFiltersOpen ? '10px' : '18px'};">
       <div class="chips-row">
         ${CATEGORIES.map((cat) => `
           <button type="button" class="chip ${f.category === cat ? 'active' : ''}" data-cat="${escapeHtml(cat)}">
             ${escapeHtml(cat)}
           </button>
         `).join('')}
-        <button type="button" class="chip ${f.verifiedOnly ? 'active' : ''}" data-filter-verified="1">
-          ${icons.verified} Проверенные
-        </button>
       </div>
 
       <div class="filter-inputs">
-        <input class="mini-input" type="text" placeholder="Город" value="${escapeHtml(f.city)}" data-filter-city="1" />
-        <input class="mini-input" type="number" placeholder="Цена от" value="${escapeHtml(f.minPrice)}" data-filter-min="1" style="width:98px;" />
-        <input class="mini-input" type="number" placeholder="до" value="${escapeHtml(f.maxPrice)}" data-filter-max="1" style="width:88px;" />
+        <button type="button" class="chip ${state.marketFiltersOpen || advCount > 0 ? 'active' : ''}" data-toggle-market-filters="1">
+          ${icons.sliders} Фильтры${advCount ? ` · ${advCount}` : ''}
+        </button>
         <select class="mini-select" data-filter-sort="1">
           <option value="newest" ${f.sort === 'newest' ? 'selected' : ''}>Сначала новые</option>
           <option value="cheapest" ${f.sort === 'cheapest' ? 'selected' : ''}>Сначала дешевле</option>
@@ -98,6 +123,38 @@ export function renderMarketView(state) {
         </select>
       </div>
     </div>
+
+    ${
+      groups.length
+        ? `<div class="subcat-strip">
+             <button type="button" class="subchip ${!f.group ? 'active' : ''}" data-market-group="">Все: ${escapeHtml(f.category)}</button>
+             ${groups.map((g) => `<button type="button" class="subchip ${f.group === g ? 'active' : ''}" data-market-group="${escapeHtml(g)}">${escapeHtml(g)}</button>`).join('')}
+           </div>`
+        : ''
+    }
+
+    ${
+      subcats.length
+        ? `<div class="subcat-strip" style="margin-top:-4px;margin-bottom:14px;">
+             <button type="button" class="subchip ${!f.subcat ? 'active' : ''}" data-market-subcat="">Все подкатегории</button>
+             ${subcats.map((s) => `<button type="button" class="subchip ${f.subcat === s ? 'active' : ''}" data-market-subcat="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}
+           </div>`
+        : ''
+    }
+
+    ${
+      state.marketFiltersOpen
+        ? `<div class="filter-panel-card">
+             <input class="input" type="text" placeholder="Город" value="${escapeHtml(f.city)}" data-filter-city="1" />
+             <input class="input" type="number" placeholder="Цена от, ₽" value="${escapeHtml(f.minPrice)}" data-filter-min="1" />
+             <input class="input" type="number" placeholder="Цена до, ₽" value="${escapeHtml(f.maxPrice)}" data-filter-max="1" />
+             <button type="button" class="chip ${f.verifiedOnly ? 'active' : ''}" style="height:36px;justify-content:center;" data-filter-verified="1">
+               ${icons.verified} Только проверенные
+             </button>
+             <button type="button" class="btn btn-secondary btn-sm" style="height:36px;" data-reset-market-filters="1">Сбросить</button>
+           </div>`
+        : ''
+    }
 
     ${
       state.searchQuery.trim() && state.marketMatchedUsers?.length
@@ -286,7 +343,7 @@ export function renderClubView(state) {
                       </div>
                       <div style="font-size:12px;color:var(--text-3);">@${escapeHtml(p.username)} · ${escapeHtml(p.city || 'РФ')}</div>
                     </div>
-                    ${renderTrustPill(p)}
+                    ${renderTrustPill(p, state.sellerReviewStats?.[String(p.id).toLowerCase()])}
                   </button>`
                     )
                     .join('')
@@ -336,6 +393,8 @@ export function renderListingModal(state) {
   const isOwner = state.user && listing.user_id === state.user.id;
   const isFav = state.favoriteIds.has(listing.id);
   const isRep = state.listingRepostIds.has(listing.id);
+  const parsed = parseListingSpecs(listing);
+  const sellerStat = seller ? state.sellerReviewStats?.[String(seller.id).toLowerCase()] : null;
 
   return `
     <div class="modal-backdrop">
@@ -377,6 +436,8 @@ export function renderListingModal(state) {
               <div>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
                   <span class="chip" style="height:26px;font-size:12px;cursor:default;">${escapeHtml(listing.category)}</span>
+                  ${parsed.group ? `<span class="subchip" style="height:26px;cursor:default;">${escapeHtml(parsed.group)}</span>` : ''}
+                  ${parsed.subcat ? `<span class="subchip" style="height:26px;cursor:default;">${escapeHtml(parsed.subcat)}</span>` : ''}
                   <span class="chip" style="height:26px;font-size:12px;cursor:default;">${escapeHtml(listing.city)}</span>
                   ${listing.status === 'reserved' ? `<span class="badge badge-reserved">Бронь</span>` : ''}
                   ${listing.status === 'sold' ? `<span class="badge badge-sold">Продано</span>` : ''}
@@ -384,14 +445,23 @@ export function renderListingModal(state) {
                 <div style="font-size:28px;font-weight:700;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;">
                   ${formatPrice(listing.price)}
                 </div>
-                ${
-                  listing.special_field
-                    ? `<div style="margin-top:6px;font-size:13px;color:var(--text-2);font-family:var(--font-mono);">
-                         ${escapeHtml(specialLabel(listing.category))}: <strong>${escapeHtml(listing.special_field)}</strong>
-                       </div>`
-                    : ''
-                }
               </div>
+
+              ${
+                parsed.specs.length
+                  ? `<div class="specs-grid">
+                       ${parsed.specs
+                         .map(
+                           (sp) => `
+                         <div class="spec-row">
+                           <span class="spec-key">${escapeHtml(sp.label)}</span>
+                           <span class="spec-val">${escapeHtml(sp.value)}</span>
+                         </div>`
+                         )
+                         .join('')}
+                     </div>`
+                  : ''
+              }
 
               <div style="font-size:14.5px;color:var(--text-2);white-space:pre-wrap;line-height:1.5;">
                 ${escapeHtml(listing.description || 'Описание не заполнено')}
@@ -411,7 +481,7 @@ export function renderListingModal(state) {
                         <div style="display:flex;align-items:center;gap:5px;font-weight:600;">
                           <span>${escapeHtml(seller.display_name || seller.username)}</span>
                           ${seller.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
-                          ${renderTrustPill(seller)}
+                          ${renderTrustPill(seller, sellerStat)}
                         </div>
                         <div style="font-size:12px;color:var(--text-3);">@${escapeHtml(seller.username)}${isOnlineRecently(seller.last_seen_at, seller.show_online_status) ? ' · в сети' : ''}</div>
                       </div>

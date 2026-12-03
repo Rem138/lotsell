@@ -1,10 +1,14 @@
 import {
   POSTABLE_CATEGORIES,
+  CATEGORY_SPECS,
+  getGroupsForCategory,
+  getSubcatsForGroup,
+  parseListingSpecs,
+  loadPrefs,
   escapeHtml,
   safeUrl,
   formatPrice,
   relativeTime,
-  specialLabel,
   isOnlineRecently,
   MessagePayload,
 } from './config.js';
@@ -153,13 +157,14 @@ export function renderChatsView(state) {
           ${
             state.voiceRecording?.active
               ? `<div class="voice-rec-bar">
-                   <div style="display:flex;align-items:center;gap:10px;">
+                   <div style="display:flex;align-items:center;gap:10px;min-width:0;">
                      <span class="rec-dot"></span>
-                     <strong style="font-variant-numeric:tabular-nums;" id="voice-rec-timer">Запись 0:${String(state.voiceRecording.seconds || 0).padStart(2, '0')}</strong>
+                     <strong style="font-variant-numeric:tabular-nums;" id="voice-rec-timer">0:${String(state.voiceRecording.seconds || 0).padStart(2, '0')}</strong>
+                     <span class="tg-rec-eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>
                    </div>
-                   <div style="display:flex;gap:8px;">
+                   <div style="display:flex;gap:8px;align-items:center;">
                      <button type="button" class="btn btn-secondary btn-sm" data-voice-cancel="1">Отмена</button>
-                     <button type="button" class="btn btn-primary btn-sm" data-voice-stop="1">${icons.send} Отправить</button>
+                     <button type="button" class="composer-action-btn send" data-voice-stop="1" title="Отправить голосовое">${icons.send}</button>
                    </div>
                  </div>`
               : `<form class="chat-composer" data-send-message="1">
@@ -167,12 +172,9 @@ export function renderChatsView(state) {
                      ${icons.image}
                      <input type="file" accept="image/*" hidden data-send-chat-photo="1" />
                    </label>
-                   <button type="button" class="icon-btn" data-voice-start="1" title="Записать голосовое">
-                     ${icons.mic}
-                   </button>
                    <textarea class="composer-input" name="text" rows="1" placeholder="Сообщение…" data-composer-input="1"></textarea>
-                   <button type="submit" class="icon-btn" style="background:var(--accent);color:var(--accent-fg);border-color:var(--accent);" title="Отправить">
-                     ${icons.send}
+                   <button type="button" id="chat-action-btn" class="composer-action-btn mic" data-voice-start="1" title="Записать голосовое">
+                     ${icons.mic}
                    </button>
                  </form>`
           }`
@@ -213,7 +215,10 @@ export function renderProfileView(state) {
   const p = pv.profile;
   const isMe = Boolean(state.user && state.user.id === p.id);
   const tab = state.profileTab;
-  const rating = Number(p.rating ?? 5.0);
+  const revCount = pv.reviews.length;
+  const avgRating = revCount ? pv.reviews.reduce((acc, r) => acc + Number(r.rating || 0), 0) / revCount : null;
+  const revStat = { count: revCount, avg: avgRating };
+  const effectiveRealRating = revCount ? avgRating : null;
 
   return `
     ${
@@ -232,7 +237,7 @@ export function renderProfileView(state) {
             <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
               <h2 style="margin:0;font-size:21px;font-weight:700;letter-spacing:-0.025em;">${escapeHtml(p.display_name || p.username)}</h2>
               ${p.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
-              ${renderTrustPill(p)}
+              ${renderTrustPill(p, revStat)}
             </div>
             <div style="font-size:13.5px;color:var(--text-3);margin-top:2px;">
               @${escapeHtml(p.username)}
@@ -252,10 +257,11 @@ export function renderProfileView(state) {
           <button type="button" class="icon-btn" data-share-profile="${escapeHtml(p.username)}" title="Поделиться профилем">${icons.share}</button>
           ${
             isMe
-              ? `<button type="button" class="btn btn-secondary" data-open-edit-profile="1">${icons.edit} Настройки и профиль</button>
+              ? `<button type="button" class="btn btn-secondary" data-open-edit-profile="1">${icons.edit} Профиль</button>
+                 <button type="button" class="btn btn-secondary" data-open-settings="1">${icons.settings} Настройки</button>
                  ${
                    !p.verified
-                     ? `<button type="button" class="btn btn-secondary" data-open-verify-req="1">${icons.verified} Получить галочку</button>`
+                     ? `<button type="button" class="btn btn-secondary" data-open-verify-req="1">${icons.verified} Верификация</button>`
                      : ''
                  }
                  ${
@@ -287,9 +293,9 @@ export function renderProfileView(state) {
       }
 
       ${
-        rating < 2.5
-          ? `<div style="margin-top:14px;padding:10px 14px;border-radius:12px;background:var(--danger-soft);color:var(--danger);font-size:13px;font-weight:600;">
-               ⚠️ Низкий рейтинг доверия (${rating.toFixed(1)}). Покупайте у этого продавца только с личной проверкой товара и без предоплаты.
+        effectiveRealRating !== null && effectiveRealRating < 3.5
+          ? `<div style="margin-top:14px;padding:10px 14px;border-radius:12px;background:var(--coral-soft);color:var(--coral);border:1px solid rgba(255,90,95,0.28);font-size:13px;font-weight:600;">
+               ⚠️ Рейтинг ниже 3.5 (${effectiveRealRating.toFixed(1)}). Покупайте у этого продавца только с личной проверкой товара и без предоплаты.
              </div>`
           : ''
       }
@@ -299,7 +305,7 @@ export function renderProfileView(state) {
         <div class="stat-box"><strong>${pv.posts.length}</strong><span>постов</span></div>
         <div class="stat-box"><strong>${pv.followInfo.followersCount}</strong><span>подписчиков</span></div>
         <div class="stat-box"><strong>${pv.followInfo.followingCount}</strong><span>подписок</span></div>
-        <div class="stat-box"><strong>${pv.reviews.length}</strong><span>отзывов</span></div>
+        <div class="stat-box"><strong style="${effectiveRealRating !== null && effectiveRealRating < 3.5 ? 'color:var(--coral);' : ''}">${effectiveRealRating !== null ? effectiveRealRating.toFixed(1) : '?'}</strong><span>рейтинг (${revCount})</span></div>
       </div>
     </section>
 
@@ -393,17 +399,17 @@ export function renderAuthModal(state) {
             isReg
               ? `<div class="field">
                    <label class="field-label">Никнейм (без @)</label>
-                   <input class="input" name="username" required minlength="3" placeholder="например, alex_store" />
+                   <input class="input" name="username" required minlength="3" placeholder="например, alex_store" value="${escapeHtml(state.authDraft?.username || '')}" autocapitalize="off" autocomplete="username" />
                  </div>`
               : ''
           }
           <div class="field">
             <label class="field-label">Email</label>
-            <input class="input" type="email" name="email" required placeholder="you@example.com" />
+            <input class="input" type="email" name="email" required placeholder="you@example.com" value="${escapeHtml(state.authDraft?.email || state.pendingConfirmEmail || '')}" autocomplete="email" />
           </div>
           <div class="field">
             <label class="field-label">Пароль</label>
-            <input class="input" type="password" name="password" required minlength="6" placeholder="Минимум 6 символов" />
+            <input class="input" type="password" name="password" required minlength="6" placeholder="Минимум 6 символов" autocomplete="${isReg ? 'new-password' : 'current-password'}" />
           </div>
           ${state.authError ? `<div style="color:var(--danger);font-size:13px;margin-bottom:12px;">${escapeHtml(state.authError)}</div>` : ''}
           ${
@@ -544,9 +550,16 @@ export function renderCreateModal(state) {
 
   if (cm.kind === 'listing') {
     const d = cm.data;
+    const cat = POSTABLE_CATEGORIES.includes(d.category) ? d.category : POSTABLE_CATEGORIES[0];
+    const groups = getGroupsForCategory(cat);
+    const activeGroup = groups.includes(d.group) ? d.group : groups[0] || '';
+    const subcats = activeGroup ? getSubcatsForGroup(cat, activeGroup) : [];
+    const activeSubcat = subcats.includes(d.subcat) ? d.subcat : '';
+    const specDefs = CATEGORY_SPECS[cat] || [];
+    const specVals = d.specs || {};
     return `
       <div class="modal-backdrop">
-        <div class="modal-card">
+        <div class="modal-card wide">
           <div class="modal-head">
             <div class="modal-title">${d.id ? 'Редактировать объявление' : 'Новое объявление'}</div>
             <button type="button" class="icon-btn" style="width:32px;height:32px;" data-close-modal="1">${icons.close}</button>
@@ -577,7 +590,7 @@ export function renderCreateModal(state) {
             </div>
             <div class="field">
               <label class="field-label">Название</label>
-              <input class="input" name="title" required value="${escapeHtml(d.title)}" placeholder="Например, Porsche 911 Carrera или HRE R101" />
+              <input class="input" name="title" required value="${escapeHtml(d.title)}" placeholder="Например, Porsche 911 Carrera или Куртка Stone Island" />
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
               <div class="field">
@@ -585,25 +598,75 @@ export function renderCreateModal(state) {
                 <input class="input" type="number" name="price" required min="1" value="${escapeHtml(d.price)}" />
               </div>
               <div class="field">
-                <label class="field-label">Категория</label>
-                <select class="select" name="category" data-create-category="1">
-                  ${POSTABLE_CATEGORIES.map((c) => `<option value="${escapeHtml(c)}" ${d.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
-                </select>
-              </div>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-              <div class="field">
                 <label class="field-label">Город</label>
                 <input class="input" name="city" required value="${escapeHtml(d.city)}" placeholder="Москва" />
               </div>
-              <div class="field">
-                <label class="field-label" id="special-field-label">${escapeHtml(specialLabel(d.category))}</label>
-                <input class="input" name="special_field" value="${escapeHtml(d.special_field)}" />
-              </div>
             </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;">
+              <div class="field">
+                <label class="field-label">Категория</label>
+                <select class="select" name="category" data-create-category="1">
+                  ${POSTABLE_CATEGORIES.map((c) => `<option value="${escapeHtml(c)}" ${cat === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+                </select>
+              </div>
+              ${
+                groups.length
+                  ? `<div class="field">
+                       <label class="field-label">Раздел</label>
+                       <select class="select" name="spec_group" data-create-group="1">
+                         ${groups.map((g) => `<option value="${escapeHtml(g)}" ${activeGroup === g ? 'selected' : ''}>${escapeHtml(g)}</option>`).join('')}
+                       </select>
+                     </div>`
+                  : ''
+              }
+              ${
+                subcats.length
+                  ? `<div class="field">
+                       <label class="field-label">Подраздел</label>
+                       <select class="select" name="spec_subcat">
+                         <option value="">Выберите подраздел</option>
+                         ${subcats.map((s) => `<option value="${escapeHtml(s)}" ${activeSubcat === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+                       </select>
+                     </div>`
+                  : ''
+              }
+            </div>
+
+            ${
+              specDefs.length
+                ? `<div class="field">
+                     <label class="field-label">Характеристики (${escapeHtml(cat)})</label>
+                     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;padding:12px;border-radius:12px;background:var(--surface-elevated);border:1px solid var(--border);">
+                       ${specDefs
+                         .map((sp) => {
+                           const curVal = String(specVals[sp.key] || '');
+                           if (sp.options?.length) {
+                             return `
+                               <div>
+                                 <div style="font-size:11.5px;color:var(--text-3);margin-bottom:4px;">${escapeHtml(sp.label)}</div>
+                                 <select class="select" style="height:36px;font-size:13.5px;" name="spec_${escapeHtml(sp.key)}">
+                                   ${sp.options.map((opt) => `<option value="${escapeHtml(opt)}" ${curVal === opt ? 'selected' : ''}>${escapeHtml(opt || 'Не выбрано')}</option>`).join('')}
+                                 </select>
+                               </div>
+                             `;
+                           }
+                           return `
+                             <div>
+                               <div style="font-size:11.5px;color:var(--text-3);margin-bottom:4px;">${escapeHtml(sp.label)}</div>
+                               <input class="input" style="height:36px;font-size:13.5px;" name="spec_${escapeHtml(sp.key)}" value="${escapeHtml(curVal)}" placeholder="${escapeHtml(sp.placeholder || '')}" />
+                             </div>
+                           `;
+                         })
+                         .join('')}
+                     </div>
+                   </div>`
+                : ''
+            }
+
             <div class="field">
               <label class="field-label">Описание</label>
-              <textarea class="textarea" name="description" placeholder="Состояние, комплект, условия встречи или Escrow…">${escapeHtml(d.description)}</textarea>
+              <textarea class="textarea" name="description" placeholder="Состояние, детали, замеры, комплект, условия встречи…">${escapeHtml(d.description)}</textarea>
             </div>
             <button type="submit" class="btn btn-primary" style="width:100%;height:42px;" ${cm.busy ? 'disabled' : ''}>
               ${cm.busy ? 'Сохранение…' : d.id ? 'Сохранить изменения' : 'Опубликовать объявление'}
@@ -1032,6 +1095,313 @@ export function renderCallModal(state) {
           }
         </div>
       </div>
+    </div>
+  `;
+}
+
+export function renderSettingsModal(state) {
+  if (!state.settingsModalOpen) return '';
+  const p = state.myProfile;
+  const prefs = loadPrefs();
+  const hasPush = typeof Notification !== 'undefined';
+  const perm = hasPush ? Notification.permission : 'unsupported';
+  const canAskPush = hasPush && window.isSecureContext && perm === 'default';
+
+  return `
+    <div class="modal-backdrop">
+      <div class="modal-card" style="max-width:540px;">
+        <div class="modal-head">
+          <div class="modal-title">Настройки LotSell</div>
+          <button type="button" class="icon-btn" style="width:32px;height:32px;" data-close-modal="1">${icons.close}</button>
+        </div>
+        <div class="modal-body">
+          ${
+            p
+              ? `<div class="settings-group-title">Профиль и приватность</div>
+                 <div class="settings-group">
+                   <div class="settings-row">
+                     <div>
+                       <div style="font-weight:600;font-size:14px;">Закрытый профиль</div>
+                       <div style="font-size:12px;color:var(--text-3);">Новые подписчики и просмотры по подтверждению заявок</div>
+                     </div>
+                     <button type="button" class="toggle-switch ${p.is_private ? 'on' : ''}" data-privacy-toggle="is_private" aria-label="Закрытый профиль"></button>
+                   </div>
+                   <div class="settings-row">
+                     <div>
+                       <div style="font-weight:600;font-size:14px;">Статус «в сети»</div>
+                       <div style="font-size:12px;color:var(--text-3);">Показывать собеседникам время последней активности</div>
+                     </div>
+                     <button type="button" class="toggle-switch ${p.show_online_status !== false ? 'on' : ''}" data-privacy-toggle="show_online_status" aria-label="Показывать статус онлайн"></button>
+                   </div>
+                   <div class="settings-row">
+                     <div>
+                       <div style="font-weight:600;font-size:14px;">Скрывать историю продаж</div>
+                       <div style="font-size:12px;color:var(--text-3);">Прятать завершённые сделки в публичном профиле</div>
+                     </div>
+                     <button type="button" class="toggle-switch ${p.hide_sales_history ? 'on' : ''}" data-privacy-toggle="hide_sales_history" aria-label="Скрывать историю продаж"></button>
+                   </div>
+                   <div class="settings-row">
+                     <div>
+                       <div style="font-weight:600;font-size:14px;">Кто может писать в чаты</div>
+                       <div style="font-size:12px;color:var(--text-3);">Ограничение входящих диалогов</div>
+                     </div>
+                     <select class="mini-select" data-privacy-select="message_privacy" style="max-width:170px;">
+                       <option value="everyone" ${(p.message_privacy || 'everyone') === 'everyone' ? 'selected' : ''}>Все</option>
+                       <option value="followers" ${p.message_privacy === 'followers' ? 'selected' : ''}>Подписчики</option>
+                       <option value="contactsOnly" ${p.message_privacy === 'contactsOnly' ? 'selected' : ''}>Только по лотам</option>
+                     </select>
+                   </div>
+                 </div>`
+              : ''
+          }
+
+          <div class="settings-group-title">Уведомления и отклик</div>
+          <div class="settings-group">
+            <div class="settings-row">
+              <div>
+                <div style="font-weight:600;font-size:14px;">Push-уведомления</div>
+                <div style="font-size:12px;color:var(--text-3);">
+                  ${
+                    !window.isSecureContext
+                      ? 'Доступно на HTTPS-версии сайта'
+                      : perm === 'granted'
+                      ? 'Включены для новых сообщений и звонков'
+                      : perm === 'denied'
+                      ? 'Заблокированы — разрешите в настройках браузера'
+                      : 'Уведомления браузера отключены'
+                  }
+                </div>
+              </div>
+              ${
+                canAskPush
+                  ? `<button type="button" class="btn btn-primary btn-sm" data-enable-push="1">Включить</button>`
+                  : `<span class="chip" style="height:26px;font-size:11.5px;cursor:default;">${perm === 'granted' ? 'Включены' : perm === 'denied' ? 'Заблок.' : 'Недоступно'}</span>`
+              }
+            </div>
+            <div class="settings-row">
+              <div>
+                <div style="font-weight:600;font-size:14px;">Тактильный отклик</div>
+                <div style="font-size:12px;color:var(--text-3);">Лёгкая вибрация при нажатиях, отправке и звонках (где поддерживается)</div>
+              </div>
+              <button type="button" class="toggle-switch ${prefs.haptics ? 'on' : ''}" data-pref-toggle="haptics" aria-label="Тактильный отклик"></button>
+            </div>
+            <div class="settings-row">
+              <div>
+                <div style="font-weight:600;font-size:14px;">Звуки уведомлений</div>
+                <div style="font-size:12px;color:var(--text-3);">Мягкий звуковой сигнал при новых сообщениях и вызовах</div>
+              </div>
+              <button type="button" class="toggle-switch ${prefs.sounds ? 'on' : ''}" data-pref-toggle="sounds" aria-label="Звуки"></button>
+            </div>
+          </div>
+
+          <div class="settings-group-title">Оформление</div>
+          <div class="settings-group" style="padding:10px;">
+            <div class="theme-segmented">
+              <button type="button" class="theme-seg-btn ${state.themeMode === 'auto' ? 'active' : ''}" data-set-theme="auto">Авто</button>
+              <button type="button" class="theme-seg-btn ${state.themeMode === 'light' ? 'active' : ''}" data-set-theme="light">${icons.sun} Светлая</button>
+              <button type="button" class="theme-seg-btn ${state.themeMode === 'dark' ? 'active' : ''}" data-set-theme="dark">${icons.moon} Тёмная</button>
+            </div>
+          </div>
+
+          ${
+            p
+              ? `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;">
+                   <button type="button" class="btn btn-secondary btn-sm" data-open-edit-profile="1">${icons.edit} Редактировать профиль</button>
+                   ${!p.verified ? `<button type="button" class="btn btn-secondary btn-sm" data-open-verify-req="1">${icons.verified} Получить галочку</button>` : ''}
+                   <button type="button" class="btn btn-danger btn-sm" style="margin-left:auto;" data-sign-out="1">Выйти из аккаунта</button>
+                 </div>`
+              : `<button type="button" class="btn btn-primary" style="width:100%;" data-open-auth="login">Войти в аккаунт</button>`
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderSearchDrawer(state) {
+  if (!state.searchDrawerOpen) return '';
+  const scope = state.drawerScope || 'all';
+  const q = state.drawerQuery || '';
+  const users = state.drawerResults?.users || [];
+  const listings = state.drawerResults?.listings || [];
+  const posts = state.drawerResults?.posts || [];
+  const reviewStats = state.sellerReviewStats || {};
+
+  const quickShortcuts = [
+    { cat: 'Одежда', group: 'Верхняя одежда', subcat: 'Куртки', label: 'Куртки и пуховики' },
+    { cat: 'Одежда', group: 'Кофты и верх', subcat: 'Лонгсливы', label: 'Лонгсливы' },
+    { cat: 'Одежда', group: 'Верхняя одежда', subcat: 'Жилеты', label: 'Жилеты' },
+    { cat: 'Запчасти', group: 'Колёса и шины', subcat: 'Диски', label: 'Диски и шины' },
+    { cat: 'Запчасти', group: 'Двигатель и трансмиссия', subcat: '', label: 'Двигатель и КПП' },
+    { cat: 'Обувь', group: 'Кроссовки и кеды', subcat: '', label: 'Кроссовки' },
+    { cat: 'Техника', group: 'Смартфоны и гаджеты', subcat: '', label: 'Смартфоны и гаджеты' },
+    { cat: 'Аксессуары', group: 'Часы и украшения', subcat: '', label: 'Часы и украшения' },
+  ];
+
+  const showUsers = (scope === 'all' || scope === 'users') && users.length;
+  const showListings = (scope === 'all' || scope === 'listings') && listings.length;
+  const showPosts = (scope === 'all' || scope === 'posts') && posts.length;
+  const emptyForQuery = Boolean(q.trim() && !showUsers && !showListings && !showPosts && !state.drawerBusy);
+
+  return `
+    <div class="search-drawer-backdrop" data-search-backdrop="1">
+      <aside class="search-drawer" role="dialog" aria-label="Быстрый поиск">
+        <div class="search-drawer-head">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+            <div style="font-weight:700;font-size:16px;letter-spacing:-0.02em;">Умный поиск</div>
+            <button type="button" class="icon-btn" style="width:32px;height:32px;" data-close-drawer="1">${icons.close}</button>
+          </div>
+          <div class="search-box" style="max-width:none;">
+            ${icons.search}
+            <input class="search-input" type="text" placeholder="Лот, @юзернейм, OEM/VIN, бренд или #тег…" value="${escapeHtml(q)}" data-drawer-search="1" autofocus />
+            <button type="button" class="search-clear" data-clear-drawer-search="1" style="display:${q ? 'inline-flex' : 'none'};">×</button>
+          </div>
+          <div class="chips-row" style="padding-bottom:0;">
+            <button type="button" class="chip ${scope === 'all' ? 'active' : ''}" data-drawer-scope="all">Всё</button>
+            <button type="button" class="chip ${scope === 'listings' ? 'active' : ''}" data-drawer-scope="listings">Лоты</button>
+            <button type="button" class="chip ${scope === 'users' ? 'active' : ''}" data-drawer-scope="users">Люди</button>
+            <button type="button" class="chip ${scope === 'posts' ? 'active' : ''}" data-drawer-scope="posts">Шоурум</button>
+          </div>
+        </div>
+
+        <div class="search-drawer-body">
+          ${
+            !q.trim()
+              ? `<div>
+                   <div class="drawer-sec-title">Быстрый выбор разделов</div>
+                   <div style="display:flex;flex-wrap:wrap;gap:7px;">
+                     ${quickShortcuts
+                       .map(
+                         (sc) => `
+                       <button type="button" class="subchip" data-drawer-shortcut-cat="${escapeHtml(sc.cat)}" data-drawer-shortcut-group="${escapeHtml(sc.group)}" data-drawer-shortcut-subcat="${escapeHtml(sc.subcat)}">
+                         ${escapeHtml(sc.label)}
+                       </button>`
+                       )
+                       .join('')}
+                   </div>
+                 </div>
+                 ${
+                   users.length
+                     ? `<div>
+                          <div class="drawer-sec-title">Люди на LotSell</div>
+                          <div style="display:flex;flex-direction:column;gap:8px;">
+                            ${users
+                              .slice(0, 6)
+                              .map(
+                                (u) => `
+                              <button type="button" class="drawer-row" data-open-profile="${escapeHtml(u.id)}">
+                                ${renderAvatar(u, 38)}
+                                <div style="min-width:0;flex:1;">
+                                  <div style="display:flex;align-items:center;gap:5px;font-weight:600;font-size:13.5px;">
+                                    <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(u.display_name || u.username)}</span>
+                                    ${u.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
+                                  </div>
+                                  <div style="font-size:12px;color:var(--text-3);">@${escapeHtml(u.username)}${u.city ? ` · ${escapeHtml(u.city)}` : ''}</div>
+                                </div>
+                                ${renderTrustPill(u, reviewStats[String(u.id).toLowerCase()])}
+                              </button>`
+                              )
+                              .join('')}
+                          </div>
+                        </div>`
+                     : ''
+                 }`
+              : state.drawerBusy
+              ? `<div style="display:flex;flex-direction:column;gap:8px;">
+                   <div class="skeleton" style="height:56px;"></div>
+                   <div class="skeleton" style="height:56px;"></div>
+                   <div class="skeleton" style="height:56px;"></div>
+                 </div>`
+              : emptyForQuery
+              ? `<div class="empty-box" style="padding:28px 16px;">Ничего не найдено по запросу «${escapeHtml(q)}»</div>`
+              : `
+                ${
+                  showUsers
+                    ? `<div>
+                         <div class="drawer-sec-title">Люди (${users.length})</div>
+                         <div style="display:flex;flex-direction:column;gap:7px;">
+                           ${users
+                             .slice(0, 10)
+                             .map(
+                               (u) => `
+                             <div class="drawer-row" style="justify-content:space-between;">
+                               <button type="button" style="display:flex;align-items:center;gap:10px;text-align:left;min-width:0;flex:1;" data-open-profile="${escapeHtml(u.id)}">
+                                 ${renderAvatar(u, 36)}
+                                 <div style="min-width:0;">
+                                   <div style="display:flex;align-items:center;gap:4px;font-weight:600;font-size:13.5px;">
+                                     <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(u.display_name || u.username)}</span>
+                                     ${u.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
+                                     ${renderTrustPill(u, reviewStats[String(u.id).toLowerCase()])}
+                                   </div>
+                                   <div style="font-size:12px;color:var(--text-3);">@${escapeHtml(u.username)}${u.city ? ` · ${escapeHtml(u.city)}` : ''}</div>
+                                 </div>
+                               </button>
+                               <button type="button" class="btn btn-secondary btn-sm" data-message-user="${escapeHtml(u.id)}">Чат</button>
+                             </div>`
+                             )
+                             .join('')}
+                         </div>
+                       </div>`
+                    : ''
+                }
+                ${
+                  showListings
+                    ? `<div>
+                         <div class="drawer-sec-title">Объявления (${listings.length})</div>
+                         <div style="display:flex;flex-direction:column;gap:7px;">
+                           ${listings
+                             .slice(0, 12)
+                             .map(({ listing, seller }) => {
+                               const sp = parseListingSpecs(listing);
+                               const subLine = sp.subcat || (sp.specs[0]?.value || listing.category);
+                               return `
+                                 <button type="button" class="drawer-row" data-open-listing="${escapeHtml(listing.id)}">
+                                   ${
+                                     safeUrl(listing.photos?.[0])
+                                       ? `<img src="${safeUrl(listing.photos[0])}" style="width:46px;height:46px;border-radius:9px;object-fit:cover;flex-shrink:0;" alt="" />`
+                                       : `<span class="avatar" style="width:46px;height:46px;border-radius:9px;flex-shrink:0;">${icons.image}</span>`
+                                   }
+                                   <div style="min-width:0;flex:1;">
+                                     <div style="font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(listing.title)}</div>
+                                     <div style="font-size:12px;color:var(--text-2);font-weight:700;">${formatPrice(listing.price)} <span style="font-weight:400;color:var(--text-3);">· ${escapeHtml(subLine)}${seller ? ` · @${escapeHtml(seller.username)}` : ''}</span></div>
+                                   </div>
+                                 </button>`;
+                             })
+                             .join('')}
+                         </div>
+                       </div>`
+                    : ''
+                }
+                ${
+                  showPosts
+                    ? `<div>
+                         <div class="drawer-sec-title">Посты в Шоуруме (${posts.length})</div>
+                         <div style="display:flex;flex-direction:column;gap:7px;">
+                           ${posts
+                             .slice(0, 8)
+                             .map(
+                               ({ post, author }) => `
+                             <button type="button" class="drawer-row" data-open-showroom-post="${escapeHtml(post.id)}">
+                               ${
+                                 safeUrl(post.photos?.[0] || post.photo_url)
+                                   ? `<img src="${safeUrl(post.photos?.[0] || post.photo_url)}" style="width:44px;height:44px;border-radius:9px;object-fit:cover;flex-shrink:0;" alt="" />`
+                                   : `<span class="avatar" style="width:44px;height:44px;border-radius:9px;flex-shrink:0;">${icons.club}</span>`
+                               }
+                               <div style="min-width:0;flex:1;">
+                                 <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">@${escapeHtml(author?.username || 'user')}</div>
+                                 <div style="font-size:12px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(post.caption || 'Пост без текста')}</div>
+                               </div>
+                             </button>`
+                             )
+                             .join('')}
+                         </div>
+                       </div>`
+                    : ''
+                }
+              `
+          }
+        </div>
+      </aside>
     </div>
   `;
 }

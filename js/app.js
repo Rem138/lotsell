@@ -1,5 +1,12 @@
 import {
-  specialLabel,
+  CATEGORY_SPECS,
+  getGroupsForCategory,
+  getSubcatsForGroup,
+  encodeListingSpecs,
+  parseListingSpecs,
+  loadPrefs,
+  savePrefs,
+  triggerHaptic,
   escapeHtml,
   MessagePayload,
   compressImageFile,
@@ -25,12 +32,16 @@ import {
   renderVerifyRequestModal,
   renderAdminModal,
   renderCallModal,
+  renderSettingsModal,
+  renderSearchDrawer,
 } from './views-chats-profile.js';
 
 const state = {
   tab: 'market', // 'market' | 'club' | 'chats' | 'profile'
   themeMode: localStorage.getItem('lotsell.theme') || 'auto', // 'auto' | 'light' | 'dark'
   heroDismissed: localStorage.getItem('lotsell.hero_dismissed') === '1',
+  smartPromptDismissed: localStorage.getItem('lotsell.smart_prompt_dismissed') === '1',
+  smartPromptConfigured: localStorage.getItem('lotsell.smart_prompt_configured') === '1',
 
   user: null,
   myProfile: null,
@@ -38,15 +49,19 @@ const state = {
   searchQuery: '',
   marketFilters: {
     category: 'Все',
+    group: '',
+    subcat: '',
     city: '',
     minPrice: '',
     maxPrice: '',
     sort: 'newest',
     verifiedOnly: false,
   },
+  marketFiltersOpen: false,
   listings: [],
   marketMatchedUsers: [],
   loadingMarket: true,
+  sellerReviewStats: {},
 
   clubFilter: 'all', // 'all' | 'following' | 'shoppable'
   clubHashtag: '',
@@ -87,6 +102,7 @@ const state = {
   commentsModal: null,
   storyModal: null,
   authModal: null,
+  authDraft: { email: '', username: '' },
   authError: '',
   authNotice: '',
   pendingConfirmEmail: '',
@@ -96,6 +112,12 @@ const state = {
   peopleQuery: '',
   peopleResults: [],
   peopleListingsResults: [],
+  searchDrawerOpen: false,
+  drawerScope: 'all',
+  drawerQuery: '',
+  drawerBusy: false,
+  drawerResults: { users: [], listings: [], posts: [] },
+  settingsModalOpen: false,
   createModal: null,
   myListingsForAttach: [],
   editProfileOpen: false,
@@ -123,10 +145,13 @@ let callRemoteStream = null;
 const dismissedCallIds = new Set();
 let searchDebounce = null;
 let peopleDebounce = null;
+let drawerDebounce = null;
 let toastTimer = null;
 let voiceRecorder = null;
 let voiceChunks = [];
 let voiceTickTimer = null;
+let activeVoiceId = null;
+const voiceRates = {};
 
 function syncUrl() {
   try {
@@ -179,6 +204,8 @@ function clearModalState() {
   state.authNotice = '';
   state.pendingConfirmEmail = '';
   state.peopleModalOpen = false;
+  state.searchDrawerOpen = false;
+  state.settingsModalOpen = false;
   state.createModal = null;
   state.editProfileOpen = false;
   state.editProfileDraft = null;
@@ -186,6 +213,124 @@ function clearModalState() {
   state.notificationsModal = null;
   state.verifyModal = null;
   state.adminModal = null;
+}
+
+function fmtAudioSec(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function updateVoiceMessageVisual(id) {
+  const audio = document.getElementById(`tg-audio-${id}`);
+  const btn = document.getElementById(`tg-play-${id}`);
+  const wave = document.getElementById(`tg-wave-${id}`);
+  const timeEl = document.getElementById(`tg-voice-time-${id}`);
+  const speedEl = document.getElementById(`tg-speed-${id}`);
+  if (!audio) return;
+
+  const isPlaying = !audio.paused && !audio.ended;
+  if (btn) btn.innerHTML = isPlaying ? icons.pause : icons.play;
+
+  const fallbackDur = Number(timeEl?.getAttribute('data-total-sec') || 0);
+  const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : fallbackDur;
+  const pct = dur > 0 ? Math.min(1, Math.max(0, audio.currentTime / dur)) : 0;
+
+  if (wave) {
+    const bars = wave.querySelectorAll('.tg-bar');
+    const fillCount = isPlaying || pct > 0 ? Math.round(pct * bars.length) : 0;
+    bars.forEach((b, idx) => b.classList.toggle('active', idx < fillCount));
+  }
+  if (timeEl) {
+    timeEl.textContent = isPlaying || pct > 0 ? fmtAudioSec(audio.currentTime) : fmtAudioSec(dur);
+  }
+  if (speedEl) {
+    const rate = voiceRates[id] || 1;
+    speedEl.textContent = `${rate}×`;
+  }
+}
+
+function bindVoiceAudioEvents(id, audio) {
+  if (!audio || audio.dataset.tgBound === '1') return;
+  audio.dataset.tgBound = '1';
+  audio.addEventListener('loadedmetadata', () => updateVoiceMessageVisual(id));
+  audio.addEventListener('timeupdate', () => updateVoiceMessageVisual(id));
+  audio.addEventListener('pause', () => updateVoiceMessageVisual(id));
+  audio.addEventListener('ended', () => {
+    audio.currentTime = 0;
+    if (activeVoiceId === id) activeVoiceId = null;
+    updateVoiceMessageVisual(id);
+  });
+}
+
+function toggleVoicePlayback(id) {
+  const audio = document.getElementById(`tg-audio-${id}`);
+  if (!audio) return;
+  bindVoiceAudioEvents(id, audio);
+
+  if (activeVoiceId && activeVoiceId !== id) {
+    const prev = document.getElementById(`tg-audio-${activeVoiceId}`);
+    if (prev) {
+      prev.pause();
+      updateVoiceMessageVisual(activeVoiceId);
+    }
+  }
+
+  audio.playbackRate = voiceRates[id] || 1;
+  if (audio.paused) {
+    activeVoiceId = id;
+    audio.play().catch(() => {});
+  } else {
+    audio.pause();
+    if (activeVoiceId === id) activeVoiceId = null;
+  }
+  updateVoiceMessageVisual(id);
+  triggerHaptic('light');
+}
+
+function seekVoiceMessage(id, clientX, waveEl) {
+  const audio = document.getElementById(`tg-audio-${id}`);
+  if (!audio || !waveEl) return;
+  bindVoiceAudioEvents(id, audio);
+  const rect = waveEl.getBoundingClientRect();
+  if (!rect.width) return;
+  const pct = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+  const fallbackDur = Number(document.getElementById(`tg-voice-time-${id}`)?.getAttribute('data-total-sec') || 0);
+  const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : fallbackDur;
+  if (dur > 0) {
+    audio.currentTime = pct * dur;
+    updateVoiceMessageVisual(id);
+  }
+}
+
+function cycleVoiceSpeed(id) {
+  const rates = [1, 1.5, 2];
+  const cur = voiceRates[id] || 1;
+  const next = rates[(rates.indexOf(cur) + 1) % rates.length];
+  voiceRates[id] = next;
+  const audio = document.getElementById(`tg-audio-${id}`);
+  if (audio) audio.playbackRate = next;
+  updateVoiceMessageVisual(id);
+  triggerHaptic('light');
+}
+
+function syncComposerActionButton(inputEl) {
+  const btn = document.getElementById('chat-action-btn');
+  if (!btn || !inputEl) return;
+  const hasText = Boolean(String(inputEl.value || '').trim());
+  const isSendNow = btn.getAttribute('type') === 'submit';
+  if (hasText && !isSendNow) {
+    btn.setAttribute('type', 'submit');
+    btn.removeAttribute('data-voice-start');
+    btn.className = 'composer-action-btn send';
+    btn.setAttribute('title', 'Отправить');
+    btn.innerHTML = icons.send;
+  } else if (!hasText && isSendNow) {
+    btn.setAttribute('type', 'button');
+    btn.setAttribute('data-voice-start', '1');
+    btn.className = 'composer-action-btn mic';
+    btn.setAttribute('title', 'Записать голосовое');
+    btn.innerHTML = icons.mic;
+  }
 }
 
 function closeAllModals() {
@@ -275,9 +420,10 @@ async function startVoiceRecording() {
       const el = document.getElementById('voice-rec-timer');
       if (el) {
         const s = state.voiceRecording.seconds;
-        el.textContent = `Запись ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+        el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
       }
     }, 1000);
+    triggerHaptic('medium');
     renderView();
   } catch (err) {
     releaseVoiceRecorder();
@@ -312,6 +458,7 @@ function showToast(text, opts = {}) {
 
 function playTone(kind = 'msg') {
   try {
+    if (!loadPrefs().sounds) return;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
@@ -666,6 +813,12 @@ function renderChrome() {
         <button type="button" class="nav-item ${state.tab === 'profile' ? 'active' : ''}" data-go-tab="profile">
           ${icons.profile}<span>Профиль</span>
         </button>
+        <button type="button" class="nav-item ${state.searchDrawerOpen ? 'active' : ''}" data-open-search-drawer="1">
+          ${icons.search}<span>Поиск</span><span class="kbd-hint">⌘K</span>
+        </button>
+        <button type="button" class="nav-item ${state.settingsModalOpen ? 'active' : ''}" data-open-settings="1">
+          ${icons.settings}<span>Настройки</span>
+        </button>
       </nav>
 
       <button type="button" class="side-create-btn" data-open-create="chooser">
@@ -712,11 +865,9 @@ function renderChrome() {
       </button>
 
       <div style="display:flex;align-items:center;gap:8px;">
+        <button type="button" class="icon-btn" style="width:34px;height:34px;" data-open-search-drawer="1" title="Поиск">${icons.search}</button>
         <button type="button" class="icon-btn notif-btn" style="width:34px;height:34px;display:${state.user ? 'inline-flex' : 'none'};" data-open-notifications="1" title="Уведомления">${icons.bell}${notifDot}</button>
-        <button type="button" class="icon-btn" style="width:34px;height:34px;" data-open-people="1" title="Поиск людей и объявлений">${icons.users}</button>
-        <button type="button" class="icon-btn" style="width:34px;height:34px;" data-set-theme="${eff === 'dark' ? 'light' : 'dark'}" title="Сменить тему">
-          ${eff === 'dark' ? icons.sun : icons.moon}
-        </button>
+        <button type="button" class="icon-btn" style="width:34px;height:34px;" data-open-settings="1" title="Настройки">${icons.settings}</button>
         ${
           state.myProfile
             ? `<button type="button" data-go-tab="profile">${renderAvatar(state.myProfile, 32)}</button>`
@@ -750,7 +901,8 @@ function renderChrome() {
             <button type="button" class="search-clear" data-clear-search="1" style="display:${state.searchQuery ? 'inline-flex' : 'none'};">×</button>
           </div>
           <button type="button" class="icon-btn notif-btn" id="topbar-notif-btn" data-open-notifications="1" title="Уведомления" style="display:${state.user ? 'inline-flex' : 'none'};">${icons.bell}${notifDot}</button>
-          <button type="button" class="icon-btn" data-open-people="1" title="Поиск людей и объявлений">${icons.users}</button>
+          <button type="button" class="icon-btn" data-open-search-drawer="1" title="Умный поиск (⌘K)">${icons.users}</button>
+          <button type="button" class="icon-btn" data-open-settings="1" title="Настройки">${icons.settings}</button>
           <button type="button" class="icon-btn" id="topbar-theme-btn" data-set-theme="${eff === 'dark' ? 'light' : 'dark'}" title="Переключить тему">
             ${eff === 'dark' ? icons.sun : icons.moon}
           </button>
@@ -826,7 +978,14 @@ function syncCreateFormDraft() {
     d.price = String(fd.get('price') ?? d.price);
     d.category = String(fd.get('category') ?? d.category);
     d.city = String(fd.get('city') ?? d.city);
-    d.special_field = String(fd.get('special_field') ?? d.special_field);
+    d.group = String(fd.get('spec_group') ?? d.group ?? '');
+    d.subcat = String(fd.get('spec_subcat') ?? d.subcat ?? '');
+    const nextSpecs = { ...(d.specs || {}) };
+    for (const sp of CATEGORY_SPECS[d.category] || []) {
+      const val = fd.get(`spec_${sp.key}`);
+      if (val !== null) nextSpecs[sp.key] = String(val);
+    }
+    d.specs = nextSpecs;
     d.description = String(fd.get('description') ?? d.description);
   } else if (state.createModal.kind === 'post') {
     d.caption = String(fd.get('caption') ?? d.caption);
@@ -838,6 +997,7 @@ function renderModals() {
   const root = document.getElementById('modal-root');
   if (!root) return;
   root.innerHTML =
+    renderSearchDrawer(state) +
     renderListingModal(state) +
     renderCommentsModal(state) +
     renderStoryModal(state) +
@@ -845,6 +1005,7 @@ function renderModals() {
     renderPeopleModal(state) +
     renderCreateModal(state) +
     renderEditProfileModal(state) +
+    renderSettingsModal(state) +
     renderOfferModal(state) +
     renderNotificationsModal(state) +
     renderVerifyRequestModal(state) +
@@ -960,6 +1121,58 @@ async function loadAccountData(uid) {
   renderChrome();
 }
 
+async function ensureReviewStats(ids) {
+  try {
+    const unique = [...new Set((ids || []).filter(Boolean).map((x) => String(x).toLowerCase()))];
+    if (!unique.length) return;
+    const stats = await api.fetchReviewStatsByIds(unique);
+    Object.assign(state.sellerReviewStats, stats);
+  } catch {}
+}
+
+async function runDrawerSearch() {
+  const q = state.drawerQuery.trim();
+  const qLower = q.toLowerCase();
+  state.drawerBusy = true;
+  renderModals();
+  const focusDrawerInput = () => {
+    const inp = document.querySelector('[data-drawer-search="1"]');
+    if (inp) {
+      inp.focus();
+      const len = inp.value.length;
+      inp.setSelectionRange(len, len);
+    }
+  };
+  focusDrawerInput();
+
+  try {
+    const [users, listingsRes] = await Promise.all([
+      api.searchUsers(q, state.user?.id),
+      q ? api.searchListingsWithSellers(q) : Promise.resolve([]),
+    ]);
+    await ensureReviewStats([
+      ...users.map((u) => u.id),
+      ...listingsRes.map((x) => x.listing?.user_id),
+    ]);
+    const matchedPosts = q
+      ? (state.posts || [])
+          .filter((p) => {
+            const author = state.profiles[p.user_id];
+            const text = `${p.caption || ''} ${author?.username || ''} ${author?.display_name || ''}`.toLowerCase();
+            return text.includes(qLower);
+          })
+          .map((post) => ({ post, author: state.profiles[post.user_id] || null }))
+      : [];
+    state.drawerResults = { users, listings: listingsRes, posts: matchedPosts };
+  } catch {
+    state.drawerResults = { users: [], listings: [], posts: [] };
+  } finally {
+    state.drawerBusy = false;
+    renderModals();
+    focusDrawerInput();
+  }
+}
+
 async function loadMarket() {
   state.loadingMarket = true;
   const q = state.searchQuery.trim();
@@ -969,6 +1182,8 @@ async function loadMarket() {
     state.marketMatchedUsers = matchedUsers;
     state.listings = await api.fetchListings({
       category: state.marketFilters.category,
+      group: state.marketFilters.group,
+      subcat: state.marketFilters.subcat,
       query: q,
       city: state.marketFilters.city,
       minPrice: Number(state.marketFilters.minPrice) || 0,
@@ -977,6 +1192,7 @@ async function loadMarket() {
       verifiedOnly: state.marketFilters.verifiedOnly,
       sellerIds: matchedUsers.map((u) => u.id),
     });
+    ensureReviewStats(matchedUsers.map((u) => u.id)).catch(() => {});
   } catch (err) {
     console.error('loadMarket:', err);
     showToast('Ошибка загрузки объявлений');
@@ -1008,6 +1224,7 @@ async function loadClub() {
       api.fetchListingsByIds(attachedIds),
       api.fetchPostEngagement(postIds),
     ]);
+    await ensureReviewStats([...userIds, ...(suggested || []).map((s) => s.id)]);
     Object.assign(state.profiles, profilesMap);
     Object.assign(state.attachedListingsMap, attachedMap);
 
@@ -1110,6 +1327,9 @@ async function openProfile(userId, fromOther = true) {
     ]);
 
     state.profiles[profile.id] = profile;
+    const revCount = reviews.length;
+    const avg = revCount ? reviews.reduce((a, r) => a + Number(r.rating || 0), 0) / revCount : null;
+    state.sellerReviewStats[String(profile.id).toLowerCase()] = { count: revCount, avg };
     const attachedIds = posts.map((p) => p.attached_listing_id).filter(Boolean);
     if (attachedIds.length) {
       Object.assign(state.attachedListingsMap, await api.fetchListingsByIds(attachedIds));
@@ -1146,7 +1366,10 @@ async function openListingDetail(id) {
       api.fetchListingStats(listing.id),
       api.fetchSimilarListings(listing),
     ]);
-    if (seller) state.profiles[seller.id] = seller;
+    if (seller) {
+      state.profiles[seller.id] = seller;
+      await ensureReviewStats([seller.id]);
+    }
     state.peopleModalOpen = false;
     state.listingModal = { listing, seller, stats, similar, photoIdx: 0 };
     renderModals();
@@ -1375,6 +1598,149 @@ function bindEvents() {
       return;
     }
 
+    if (t.hasAttribute?.('data-search-backdrop') || t.closest('[data-close-drawer]')) {
+      state.searchDrawerOpen = false;
+      renderChrome();
+      renderModals();
+      return;
+    }
+
+    if (t.closest('[data-open-search-drawer]')) {
+      triggerHaptic('light');
+      clearModalState();
+      state.searchDrawerOpen = true;
+      renderChrome();
+      await runDrawerSearch();
+      return;
+    }
+
+    const drawerScopeBtn = t.closest('[data-drawer-scope]');
+    if (drawerScopeBtn) {
+      state.drawerScope = drawerScopeBtn.getAttribute('data-drawer-scope');
+      triggerHaptic('light');
+      renderModals();
+      return;
+    }
+
+    if (t.closest('[data-clear-drawer-search]')) {
+      state.drawerQuery = '';
+      await runDrawerSearch();
+      return;
+    }
+
+    const drawerShortcut = t.closest('[data-drawer-shortcut-cat]');
+    if (drawerShortcut) {
+      state.marketFilters.category = drawerShortcut.getAttribute('data-drawer-shortcut-cat') || 'Все';
+      state.marketFilters.group = drawerShortcut.getAttribute('data-drawer-shortcut-group') || '';
+      state.marketFilters.subcat = drawerShortcut.getAttribute('data-drawer-shortcut-subcat') || '';
+      state.searchDrawerOpen = false;
+      state.tab = 'market';
+      triggerHaptic('light');
+      renderChrome();
+      renderModals();
+      await loadMarket();
+      syncUrl();
+      return;
+    }
+
+    const drawerPostBtn = t.closest('[data-open-showroom-post]');
+    if (drawerPostBtn) {
+      state.highlightedPostId = drawerPostBtn.getAttribute('data-open-showroom-post');
+      state.searchDrawerOpen = false;
+      state.tab = 'club';
+      triggerHaptic('light');
+      renderChrome();
+      renderModals();
+      renderView();
+      syncUrl();
+      return;
+    }
+
+    if (t.closest('[data-open-settings]')) {
+      triggerHaptic('light');
+      clearModalState();
+      state.settingsModalOpen = true;
+      renderChrome();
+      renderModals();
+      return;
+    }
+
+    const prefToggle = t.closest('[data-pref-toggle]');
+    if (prefToggle) {
+      const key = prefToggle.getAttribute('data-pref-toggle');
+      const prefs = loadPrefs();
+      prefs[key] = !prefs[key];
+      savePrefs(prefs);
+      localStorage.setItem('lotsell.smart_prompt_configured', '1');
+      state.smartPromptConfigured = true;
+      triggerHaptic('medium');
+      if (key === 'sounds' && prefs.sounds) playTone('msg');
+      renderModals();
+      return;
+    }
+
+    const privacyToggle = t.closest('[data-privacy-toggle]');
+    if (privacyToggle && state.user && state.myProfile) {
+      const field = privacyToggle.getAttribute('data-privacy-toggle');
+      const cur = field === 'show_online_status' ? state.myProfile[field] !== false : Boolean(state.myProfile[field]);
+      const nextVal = !cur;
+      triggerHaptic('medium');
+      try {
+        state.myProfile = await api.updateProfile(state.user.id, { [field]: nextVal });
+        state.profiles[state.user.id] = state.myProfile;
+        if (state.profileView?.profile?.id === state.user.id) state.profileView.profile = state.myProfile;
+        renderModals();
+        showToast('Настройка приватности сохранена');
+      } catch (err) {
+        showToast(err.message || 'Не удалось сохранить настройку');
+      }
+      return;
+    }
+
+    if (t.closest('[data-enable-smart-prefs]')) {
+      const prefs = loadPrefs();
+      prefs.haptics = true;
+      prefs.sounds = true;
+      savePrefs(prefs);
+      triggerHaptic('medium');
+      if (typeof Notification !== 'undefined' && window.isSecureContext && Notification.permission === 'default') {
+        await Notification.requestPermission().catch(() => {});
+      }
+      localStorage.setItem('lotsell.smart_prompt_dismissed', '1');
+      localStorage.setItem('lotsell.smart_prompt_configured', '1');
+      state.smartPromptDismissed = true;
+      state.smartPromptConfigured = true;
+      renderView();
+      renderModals();
+      showToast('Уведомления и тактильный отклик настроены');
+      return;
+    }
+
+    if (t.closest('[data-dismiss-smart-prefs]')) {
+      localStorage.setItem('lotsell.smart_prompt_dismissed', '1');
+      state.smartPromptDismissed = true;
+      renderView();
+      return;
+    }
+
+    const vToggle = t.closest('[data-voice-toggle]');
+    if (vToggle) {
+      toggleVoicePlayback(vToggle.getAttribute('data-voice-toggle'));
+      return;
+    }
+
+    const vSeek = t.closest('[data-voice-seek]');
+    if (vSeek) {
+      seekVoiceMessage(vSeek.getAttribute('data-voice-seek'), e.clientX, vSeek);
+      return;
+    }
+
+    const vSpeed = t.closest('[data-voice-speed]');
+    if (vSpeed) {
+      cycleVoiceSpeed(vSpeed.getAttribute('data-voice-speed'));
+      return;
+    }
+
     if (t.closest('[data-clear-search]')) {
       state.searchQuery = '';
       syncSearchInputsUI();
@@ -1383,23 +1749,53 @@ function bindEvents() {
       return;
     }
 
+    if (t.closest('[data-toggle-market-filters]')) {
+      state.marketFiltersOpen = !state.marketFiltersOpen;
+      triggerHaptic('light');
+      renderView();
+      return;
+    }
+
     const catBtn = t.closest('[data-cat]');
     if (catBtn) {
       state.marketFilters.category = catBtn.getAttribute('data-cat');
+      state.marketFilters.group = '';
+      state.marketFilters.subcat = '';
+      triggerHaptic('light');
+      loadMarket();
+      return;
+    }
+
+    const groupBtn = t.closest('[data-market-group]');
+    if (groupBtn) {
+      state.marketFilters.group = groupBtn.getAttribute('data-market-group') || '';
+      state.marketFilters.subcat = '';
+      triggerHaptic('light');
+      loadMarket();
+      return;
+    }
+
+    const subcatBtn = t.closest('[data-market-subcat]');
+    if (subcatBtn) {
+      state.marketFilters.subcat = subcatBtn.getAttribute('data-market-subcat') || '';
+      triggerHaptic('light');
       loadMarket();
       return;
     }
 
     if (t.closest('[data-filter-verified]')) {
       state.marketFilters.verifiedOnly = !state.marketFilters.verifiedOnly;
+      triggerHaptic('light');
       loadMarket();
       return;
     }
 
-    if (t.closest('[data-reset-market]')) {
+    if (t.closest('[data-reset-market], [data-reset-market-filters]')) {
       state.searchQuery = '';
       state.marketFilters = {
         category: 'Все',
+        group: '',
+        subcat: '',
         city: '',
         minPrice: '',
         maxPrice: '',
@@ -1798,7 +2194,18 @@ function bindEvents() {
         state.createModal = {
           kind: 'listing',
           busy: false,
-          data: { id: null, title: '', price: '', category: 'Авто', city: state.myProfile?.city || 'Москва', special_field: '', description: '', photos: [] },
+          data: {
+            id: null,
+            title: '',
+            price: '',
+            category: 'Авто',
+            group: getGroupsForCategory('Авто')[0] || '',
+            subcat: '',
+            specs: {},
+            city: state.myProfile?.city || 'Москва',
+            description: '',
+            photos: [],
+          },
         };
       } else if (kind === 'post') {
         state.myListingsForAttach = await api.userListings(state.user.id, false);
@@ -1815,6 +2222,7 @@ function bindEvents() {
     const editListingBtn = t.closest('[data-edit-listing]');
     if (editListingBtn && state.listingModal) {
       const l = state.listingModal.listing;
+      const parsed = parseListingSpecs(l);
       state.listingModal = null;
       state.createModal = {
         kind: 'listing',
@@ -1824,8 +2232,10 @@ function bindEvents() {
           title: l.title,
           price: String(l.price),
           category: l.category,
+          group: parsed.group || getGroupsForCategory(l.category)[0] || '',
+          subcat: parsed.subcat || '',
+          specs: parsed.rawMap || {},
           city: l.city,
-          special_field: l.special_field || '',
           description: l.description || '',
           photos: (l.photos || []).map((url) => ({ existingUrl: url, previewUrl: url })),
         },
@@ -2095,6 +2505,19 @@ function bindEvents() {
       renderView();
       const again = document.querySelector('[data-chat-search="1"]');
       if (again) { again.focus(); again.setSelectionRange(pos, pos); }
+    } else if (t.matches('[data-composer-input="1"]')) {
+      syncComposerActionButton(t);
+      t.style.height = 'auto';
+      t.style.height = `${Math.min(110, t.scrollHeight)}px`;
+    } else if (t.closest('[data-submit-auth]') && (t.name === 'email' || t.name === 'username')) {
+      state.authDraft = {
+        ...state.authDraft,
+        [t.name]: t.value,
+      };
+    } else if (t.matches('[data-drawer-search="1"]')) {
+      state.drawerQuery = t.value;
+      clearTimeout(drawerDebounce);
+      drawerDebounce = setTimeout(runDrawerSearch, 210);
     } else if (t.matches('[data-people-search="1"]')) {
       state.peopleQuery = t.value;
       clearTimeout(peopleDebounce);
@@ -2122,10 +2545,27 @@ function bindEvents() {
     if (t.matches('[data-filter-sort="1"]')) {
       state.marketFilters.sort = t.value;
       loadMarket();
+    } else if (t.matches('[data-privacy-select]') && state.user && state.myProfile) {
+      const field = t.getAttribute('data-privacy-select');
+      try {
+        state.myProfile = await api.updateProfile(state.user.id, { [field]: t.value });
+        state.profiles[state.user.id] = state.myProfile;
+        triggerHaptic('light');
+        showToast('Настройка приватности сохранена');
+      } catch (err) {
+        showToast(err.message || 'Не удалось сохранить');
+      }
     } else if (t.matches('[data-create-category="1"]') && state.createModal?.data) {
+      syncCreateFormDraft();
       state.createModal.data.category = t.value;
-      const lbl = document.getElementById('special-field-label');
-      if (lbl) lbl.textContent = specialLabel(t.value);
+      state.createModal.data.group = getGroupsForCategory(t.value)[0] || '';
+      state.createModal.data.subcat = '';
+      renderModals();
+    } else if (t.matches('[data-create-group="1"]') && state.createModal?.data) {
+      syncCreateFormDraft();
+      state.createModal.data.group = t.value;
+      state.createModal.data.subcat = '';
+      renderModals();
     } else if (t.matches('[data-owner-status]') && state.listingModal) {
       const id = t.getAttribute('data-owner-status');
       await api.updateListing(id, { status: t.value });
@@ -2189,10 +2629,19 @@ function bindEvents() {
     }
   });
 
-  // Enter to send message, Escape to close modals
+  // Enter to send message, Cmd/Ctrl+K for search drawer, Escape to close modals
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && document.querySelector('.modal-backdrop')) {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      state.searchDrawerOpen = !state.searchDrawerOpen;
+      renderChrome();
+      if (state.searchDrawerOpen) runDrawerSearch();
+      else renderModals();
+      return;
+    }
+    if (e.key === 'Escape' && (state.searchDrawerOpen || document.querySelector('.modal-backdrop'))) {
       closeAllModals();
+      renderChrome();
       return;
     }
     if (e.target.matches('[data-composer-input="1"]') && e.key === 'Enter' && !e.shiftKey) {
@@ -2212,6 +2661,10 @@ function bindEvents() {
       const email = String(fd.get('email') || '').trim();
       const password = String(fd.get('password') || '');
       const username = String(fd.get('username') || '').trim().toLowerCase();
+      state.authDraft = {
+        email: email || state.authDraft?.email || '',
+        username: mode === 'register' ? (username || state.authDraft?.username || '') : (state.authDraft?.username || ''),
+      };
       state.authBusy = true;
       state.authError = '';
       state.authNotice = '';
@@ -2231,6 +2684,7 @@ function bindEvents() {
           state.user = await api.signIn(email, password);
         }
         state.authModal = null;
+        state.authDraft = { email: '', username: '' };
         state.authNotice = '';
         state.pendingConfirmEmail = '';
         await loadAccountData(state.user.id);
@@ -2287,6 +2741,9 @@ function bindEvents() {
         ? MessagePayload.encodeReply(replyCtx.author, replyCtx.snippet, text)
         : text;
       input.value = '';
+      input.style.height = 'auto';
+      syncComposerActionButton(input);
+      triggerHaptic('light');
       try {
         const msg = await api.sendText(state.activeChat.chat.id, state.user.id, payload);
         state.chatReplyTo = null;
@@ -2295,6 +2752,7 @@ function bindEvents() {
         loadChatsList();
       } catch (err) {
         input.value = text;
+        syncComposerActionButton(input);
         showToast(err.message || 'Ошибка отправки');
       }
       return;
@@ -2309,7 +2767,14 @@ function bindEvents() {
       d.price = Number(fd.get('price')) || 0;
       d.category = String(fd.get('category') || 'Авто');
       d.city = String(fd.get('city') || '').trim();
-      d.special_field = String(fd.get('special_field') || '').trim();
+      d.group = String(fd.get('spec_group') || '').trim();
+      d.subcat = String(fd.get('spec_subcat') || '').trim();
+      const specObj = {};
+      for (const sp of CATEGORY_SPECS[d.category] || []) {
+        const val = String(fd.get(`spec_${sp.key}`) || '').trim();
+        if (val) specObj[sp.key] = val;
+      }
+      d.specs = specObj;
       d.description = String(fd.get('description') || '').trim();
       state.createModal.busy = true;
       renderModals();
@@ -2320,12 +2785,17 @@ function bindEvents() {
           if (item.existingUrl) photoUrls.push(item.existingUrl);
           else if (item.blob) photoUrls.push(await api.uploadBlob(state.user.id, item.blob, 'photos', 'jpg', 'image/jpeg'));
         }
+        const encodedSpecs = encodeListingSpecs({
+          group: d.group,
+          subcat: d.subcat,
+          specs: d.specs,
+        });
         const payload = {
           title: d.title,
           price: d.price,
           category: d.category,
           city: d.city,
-          special_field: d.special_field || null,
+          special_field: encodedSpecs,
           description: d.description,
           photos: photoUrls,
         };
@@ -2336,6 +2806,7 @@ function bindEvents() {
           await api.createListing({ ...payload, user_id: state.user.id });
           showToast('Объявление опубликовано!');
         }
+        triggerHaptic('medium');
         state.createModal = null;
         renderModals();
         await loadMarket();

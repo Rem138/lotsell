@@ -7,6 +7,7 @@ import {
   isOnlineRecently,
   renderRichCaption,
   MessagePayload,
+  parseListingSpecs,
 } from './config.js';
 
 export const LS_MARK_SVG = `
@@ -47,6 +48,10 @@ export const icons = {
   phone: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92Z"/></svg>`,
   phoneOff: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-3.4-2.55M6.1 10.6a19.5 19.5 0 0 1-3.98-6.42A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`,
   micOff: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7 7 0 0 0 19 10.5M5 10.5a7 7 0 0 0 12 4.9M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V5.5a3 3 0 0 0-5.94-.6M12 17.5V21m-3.5 0h7"/></svg>`,
+  settings: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`,
+  sliders: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.2" fill="var(--surface)"/><circle cx="15" cy="17" r="2.2" fill="var(--surface)"/></svg>`,
+  play: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7.5 5.25v13.5L18.75 12 7.5 5.25Z"/></svg>`,
+  pause: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>`,
 };
 
 export function renderAvatar(profile, size = 40) {
@@ -61,10 +66,17 @@ export function renderAvatar(profile, size = 40) {
   `;
 }
 
-export function renderTrustPill(profile) {
+export function renderTrustPill(profile, reviewStat = null) {
   if (!profile) return '';
-  const r = Number(profile.rating ?? 5.0);
-  const cls = r < 2.5 ? 'risk' : r < 3.5 ? 'warn' : '';
+  if (reviewStat && reviewStat.count === 0) {
+    return `<span class="trust-pill neutral" title="Отзывов пока нет — рейтинг появится после первых сделок">? Новый</span>`;
+  }
+  const hasReal = reviewStat && reviewStat.count > 0 && reviewStat.avg != null;
+  if (!hasReal && (profile.rating == null || Number(profile.rating) <= 0)) {
+    return `<span class="trust-pill neutral" title="Отзывов пока нет">? Новый</span>`;
+  }
+  const r = hasReal ? Number(reviewStat.avg) : Number(profile.rating);
+  const cls = r < 3.5 ? 'risk' : '';
   const prefix = r < 2.5 ? '⚠️ ' : '★ ';
   return `<span class="trust-pill ${cls}">${prefix}${r.toFixed(1)}</span>`;
 }
@@ -72,6 +84,8 @@ export function renderTrustPill(profile) {
 export function renderListingCard(listing, isFav = false) {
   const photos = Array.isArray(listing.photos) ? listing.photos : [];
   const thumb = safeUrl(photos[0]);
+  const parsed = parseListingSpecs(listing);
+  const specBadge = parsed.subcat || (parsed.specs[0] ? parsed.specs[0].value : '');
   let statusBadge = '';
   if (listing.status === 'reserved') {
     statusBadge = `<span class="badge badge-reserved">Бронь</span>`;
@@ -104,6 +118,7 @@ export function renderListingCard(listing, isFav = false) {
       <div class="listing-body">
         <div class="listing-price">${formatPrice(listing.price)}</div>
         <div class="listing-title">${escapeHtml(listing.title)}</div>
+        ${specBadge ? `<div class="listing-spec-line">${escapeHtml(specBadge)}</div>` : ''}
         <div class="listing-meta">
           <span>${escapeHtml(listing.city || 'Город не указан')}</span>
           <span>${escapeHtml(listing.category)}</span>
@@ -217,14 +232,45 @@ export function renderPostCard(post, author, attachedListing, state) {
   `;
 }
 
+function buildVoiceBars(seedStr) {
+  let hash = 2166136261;
+  const s = String(seedStr || 'voice');
+  for (let i = 0; i < s.length; i += 1) {
+    hash ^= s.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const bars = [];
+  for (let i = 0; i < 24; i += 1) {
+    hash = Math.imul(hash ^ (i + 7), 2246822519) >>> 0;
+    const h = 28 + (hash % 68);
+    bars.push(`<span class="tg-bar" style="height:${h}%;" data-bar-idx="${i}"></span>`);
+  }
+  return bars.join('');
+}
+
+function formatAudioClock(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 export function renderMessageBubble(msg, isOut, offerStatuses) {
   let content = '';
   if (msg.voice_url && safeUrl(msg.voice_url)) {
-    const dur = msg.voice_duration ? ` (${Math.round(msg.voice_duration)}с)` : '';
+    const idAttr = escapeHtml(msg.id);
+    const durStr = formatAudioClock(msg.voice_duration || 0);
     content = `
-      <div class="msg-payload-card">
-        <div style="font-size:12px;opacity:.75;">Голосовое сообщение${dur}</div>
-        <audio controls playsinline preload="metadata" src="${safeUrl(msg.voice_url)}" style="height:36px;width:min(240px,58vw);"></audio>
+      <div class="tg-voice" data-tg-voice="${idAttr}">
+        <button type="button" class="tg-play-btn" id="tg-play-${idAttr}" data-voice-toggle="${idAttr}" aria-label="Воспроизвести">${icons.play}</button>
+        <div class="tg-voice-body">
+          <div class="tg-wave" id="tg-wave-${idAttr}" data-voice-seek="${idAttr}">
+            ${buildVoiceBars(msg.id)}
+          </div>
+          <div class="tg-voice-meta">
+            <span id="tg-voice-time-${idAttr}" data-total-sec="${Math.max(0, Math.round(Number(msg.voice_duration || 0)))}">${durStr}</span>
+            <button type="button" class="tg-speed-btn" id="tg-speed-${idAttr}" data-voice-speed="${idAttr}">1×</button>
+          </div>
+        </div>
+        <audio id="tg-audio-${idAttr}" preload="metadata" playsinline src="${safeUrl(msg.voice_url)}"></audio>
       </div>
     `;
   } else {
