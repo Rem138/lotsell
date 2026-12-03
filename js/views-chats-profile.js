@@ -108,23 +108,26 @@ export function renderChatsView(state) {
           activeChat
             ? `
           <div class="chat-thread-head">
-            <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-              <button type="button" class="icon-btn chat-back-btn" style="width:34px;height:34px;" data-close-chat="1">${icons.back}</button>
-              <button type="button" style="display:flex;align-items:center;gap:10px;text-align:left;min-width:0;" data-open-profile="${escapeHtml(activeChat.peer.id)}">
-                ${renderAvatar(activeChat.peer, 38)}
-                <div style="min-width:0;">
-                  <div style="display:flex;align-items:center;gap:5px;font-weight:600;">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+              <button type="button" class="icon-btn chat-back-btn" style="width:34px;height:34px;flex-shrink:0;" data-close-chat="1">${icons.back}</button>
+              <button type="button" style="display:flex;align-items:center;gap:9px;text-align:left;min-width:0;flex:1;" data-open-profile="${escapeHtml(activeChat.peer.id)}">
+                ${renderAvatar(activeChat.peer, 36)}
+                <div style="min-width:0;flex:1;">
+                  <div style="display:flex;align-items:center;gap:5px;font-weight:600;min-width:0;">
                     <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(activeChat.peer.display_name || activeChat.peer.username)}</span>
                     ${activeChat.peer.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
                     ${renderTrustPill(activeChat.peer)}
                   </div>
-                  <div style="font-size:12px;color:var(--text-3);">
+                  <div style="font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                     @${escapeHtml(activeChat.peer.username)}${isOnlineRecently(activeChat.peer.last_seen_at, activeChat.peer.show_online_status) ? ' · в сети' : ''}
                   </div>
                 </div>
               </button>
             </div>
-            <button type="button" class="btn btn-secondary btn-sm" data-open-profile="${escapeHtml(activeChat.peer.id)}">Профиль</button>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              <button type="button" class="icon-btn" style="width:34px;height:34px;" data-start-call="${escapeHtml(activeChat.peer.id)}" title="Аудиозвонок">${icons.phone}</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-open-profile="${escapeHtml(activeChat.peer.id)}">Профиль</button>
+            </div>
           </div>
 
           <div class="messages-scroll" id="messages-scroll">
@@ -265,6 +268,7 @@ export function renderProfileView(state) {
                    ${pv.followInfo.isFollowing ? 'Вы подписаны' : pv.followInfo.isRequested ? 'Запрос отправлен' : 'Подписаться'}
                  </button>
                  <button type="button" class="btn btn-secondary" data-message-user="${escapeHtml(p.id)}">Написать</button>
+                 <button type="button" class="btn btn-secondary" data-start-call="${escapeHtml(p.id)}" title="Аудиозвонок">${icons.phone}</button>
                  <button type="button" class="btn btn-secondary" data-open-review="${escapeHtml(p.id)}">★ Отзыв</button>`
           }
         </div>
@@ -402,6 +406,18 @@ export function renderAuthModal(state) {
             <input class="input" type="password" name="password" required minlength="6" placeholder="Минимум 6 символов" />
           </div>
           ${state.authError ? `<div style="color:var(--danger);font-size:13px;margin-bottom:12px;">${escapeHtml(state.authError)}</div>` : ''}
+          ${
+            state.authNotice
+              ? `<div style="padding:11px 12px;border-radius:12px;background:var(--surface-elevated);border:1px solid var(--border-strong);font-size:13px;line-height:1.45;margin-bottom:12px;">
+                   <div>${escapeHtml(state.authNotice)}</div>
+                   ${
+                     state.pendingConfirmEmail
+                       ? `<button type="button" class="btn btn-secondary btn-sm" style="margin-top:8px;" data-resend-confirm="${escapeHtml(state.pendingConfirmEmail)}">Отправить письмо повторно</button>`
+                       : ''
+                   }
+                 </div>`
+              : ''
+          }
           <button type="submit" class="btn btn-primary" style="width:100%;height:42px;">
             ${state.authBusy ? 'Подождите…' : isReg ? 'Создать аккаунт' : 'Войти'}
           </button>
@@ -420,18 +436,52 @@ export function renderAuthModal(state) {
 
 export function renderPeopleModal(state) {
   if (!state.peopleModalOpen) return '';
+  const mode = state.peopleMode || 'users';
+  const placeholder = mode === 'listings'
+    ? 'Поиск по названию, описанию, городу…'
+    : 'Введите @юзернейм, имя или город…';
   return `
     <div class="modal-backdrop">
-      <div class="modal-card" style="max-width:480px;">
+      <div class="modal-card" style="max-width:520px;">
         <div class="modal-head">
-          <div class="modal-title">Найти человека</div>
+          <div class="modal-title">Поиск людей и объявлений</div>
           <button type="button" class="icon-btn" style="width:32px;height:32px;" data-close-modal="1">${icons.close}</button>
         </div>
         <div class="modal-body">
-          <input class="input" type="text" placeholder="Введите @никнейм…" value="${escapeHtml(state.peopleQuery)}" data-people-search="1" autofocus />
-          <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;max-height:55dvh;overflow-y:auto;">
+          <div class="chips-row" style="margin-bottom:10px;">
+            <button type="button" class="chip ${mode === 'users' ? 'active' : ''}" data-people-mode="users">По юзернейму / имени</button>
+            <button type="button" class="chip ${mode === 'listings' ? 'active' : ''}" data-people-mode="listings">По объявлениям</button>
+          </div>
+          <input class="input" type="text" placeholder="${placeholder}" value="${escapeHtml(state.peopleQuery)}" data-people-search="1" autofocus />
+          <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;max-height:54dvh;overflow-y:auto;">
             ${
-              state.peopleResults.length
+              mode === 'listings'
+                ? state.peopleListingsResults?.length
+                  ? state.peopleListingsResults
+                      .map(
+                        ({ listing, seller }) => `
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border-radius:12px;border:1px solid var(--border);">
+                        <button type="button" style="display:flex;align-items:center;gap:10px;text-align:left;min-width:0;flex:1;" data-open-listing="${escapeHtml(listing.id)}">
+                          ${
+                            safeUrl(listing.photos?.[0])
+                              ? `<img src="${safeUrl(listing.photos[0])}" alt="" style="width:44px;height:44px;border-radius:9px;object-fit:cover;flex-shrink:0;" />`
+                              : `<span class="avatar" style="width:44px;height:44px;border-radius:9px;flex-shrink:0;">${icons.image}</span>`
+                          }
+                          <div style="min-width:0;">
+                            <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(listing.title)}</div>
+                            <div style="font-size:12px;color:var(--text-3);">${formatPrice(listing.price)} · ${escapeHtml(listing.city || 'РФ')}${seller ? ` · @${escapeHtml(seller.username)}` : ''}</div>
+                          </div>
+                        </button>
+                        ${
+                          seller
+                            ? `<button type="button" class="btn btn-secondary btn-sm" data-open-profile="${escapeHtml(seller.id)}">@${escapeHtml(seller.username)}</button>`
+                            : ''
+                        }
+                      </div>`
+                      )
+                      .join('')
+                  : `<div style="text-align:center;color:var(--text-3);padding:26px 0;">Объявления не найдены</div>`
+                : state.peopleResults.length
                 ? state.peopleResults
                     .map(
                       (p) => `
@@ -743,6 +793,8 @@ export function renderOfferModal(state) {
 export function renderNotificationsModal(state) {
   const nm = state.notificationsModal;
   if (!nm) return '';
+  const unreadChats = (state.chatItems || []).filter((x) => x.unread > 0);
+  const canAskPush = typeof Notification !== 'undefined' && Notification.permission === 'default';
   return `
     <div class="modal-backdrop">
       <div class="modal-card">
@@ -752,9 +804,37 @@ export function renderNotificationsModal(state) {
         </div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
           ${
+            canAskPush
+              ? `<div class="notif-row" style="align-items:center;justify-content:space-between;gap:12px;">
+                   <div style="font-size:13px;color:var(--text-2);">Включите уведомления браузера, чтобы сразу видеть новые сообщения.</div>
+                   <button type="button" class="btn btn-primary btn-sm" style="flex-shrink:0;" data-enable-push="1">Включить</button>
+                 </div>`
+              : ''
+          }
+          ${
             nm.loading
               ? `<div class="skeleton" style="height:64px;"></div><div class="skeleton" style="height:64px;"></div>`
               : `
+                ${
+                  unreadChats.length
+                    ? `<div style="font-size:12px;font-weight:700;color:var(--text-3);text-transform:uppercase;">Новые сообщения</div>` +
+                      unreadChats
+                        .map(
+                          (item) => `
+                        <button type="button" class="notif-row" style="text-align:left;width:100%;align-items:center;" data-open-chat-from-notif="${escapeHtml(item.chat.id)}">
+                          ${renderAvatar(item.peer, 36)}
+                          <div style="min-width:0;flex:1;">
+                            <div style="display:flex;justify-content:space-between;gap:8px;font-size:13.5px;font-weight:600;">
+                              <span>@${escapeHtml(item.peer?.username || 'user')}</span>
+                              <span class="nav-badge">${item.unread}</span>
+                            </div>
+                            <div style="font-size:13px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(MessagePayload.preview(item.chat.last_message))}</div>
+                          </div>
+                        </button>`
+                        )
+                        .join('')
+                    : ''
+                }
                 ${
                   nm.requests.length
                     ? `<div style="font-size:12px;font-weight:700;color:var(--text-3);text-transform:uppercase;">Заявки в закрытый профиль</div>` +
@@ -793,7 +873,7 @@ export function renderNotificationsModal(state) {
                         </button>`
                         )
                         .join('')
-                    : !nm.requests.length
+                    : !nm.requests.length && !unreadChats.length
                     ? `<div style="text-align:center;color:var(--text-3);padding:34px 0;">Пока нет новых уведомлений</div>`
                     : ''
                 }
@@ -913,6 +993,42 @@ export function renderAdminModal(state) {
                   }
                 </div>
               `
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderCallModal(state) {
+  const c = state.activeCall;
+  if (!c) return '';
+  const peer = c.peer || { username: 'пользователь' };
+  const s = Number(c.seconds || 0);
+  const timerStr = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  let statusText = 'Соединение…';
+  if (c.status === 'ringing') statusText = c.direction === 'in' ? 'Входящий аудиозвонок…' : 'Вызов…';
+  else if (c.status === 'connecting') statusText = 'Подключение…';
+  else if (c.status === 'active') statusText = `Идёт разговор · ${timerStr}`;
+
+  return `
+    <div class="modal-backdrop">
+      <div class="modal-card call-card">
+        <div class="${c.status === 'ringing' || c.status === 'connecting' ? 'call-avatar-ring' : ''}">
+          ${renderAvatar(peer, 78)}
+        </div>
+        <div>
+          <div style="font-size:18px;font-weight:700;">${escapeHtml(peer.display_name || peer.username)}</div>
+          <div style="font-size:13px;color:var(--text-3);margin-top:2px;">@${escapeHtml(peer.username)}</div>
+          <div id="call-status-label" style="font-size:14px;color:var(--text-2);margin-top:10px;font-variant-numeric:tabular-nums;">${escapeHtml(statusText)}</div>
+        </div>
+        <div class="call-controls">
+          ${
+            c.direction === 'in' && c.status === 'ringing'
+              ? `<button type="button" class="call-circle-btn decline" data-decline-call="1" title="Отклонить">${icons.phoneOff}</button>
+                 <button type="button" class="call-circle-btn accept" data-accept-call="1" title="Ответить">${icons.phone}</button>`
+              : `<button type="button" class="call-circle-btn mute ${c.muted ? 'active' : ''}" data-mute-call="1" title="Микрофон">${c.muted ? icons.micOff : icons.mic}</button>
+                 <button type="button" class="call-circle-btn decline" data-end-call="1" title="Завершить">${icons.phoneOff}</button>`
           }
         </div>
       </div>

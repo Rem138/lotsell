@@ -24,6 +24,7 @@ import {
   renderNotificationsModal,
   renderVerifyRequestModal,
   renderAdminModal,
+  renderCallModal,
 } from './views-chats-profile.js';
 
 const state = {
@@ -44,6 +45,7 @@ const state = {
     verifiedOnly: false,
   },
   listings: [],
+  marketMatchedUsers: [],
   loadingMarket: true,
 
   clubFilter: 'all', // 'all' | 'following' | 'shoppable'
@@ -86,10 +88,14 @@ const state = {
   storyModal: null,
   authModal: null,
   authError: '',
+  authNotice: '',
+  pendingConfirmEmail: '',
   authBusy: false,
   peopleModalOpen: false,
+  peopleMode: 'users',
   peopleQuery: '',
   peopleResults: [],
+  peopleListingsResults: [],
   createModal: null,
   myListingsForAttach: [],
   editProfileOpen: false,
@@ -97,14 +103,24 @@ const state = {
   editProfileError: '',
   offerModal: null,
   notificationsModal: null,
+  pendingFollowReqCount: 0,
   verifyModal: null,
   adminModal: null,
+  activeCall: null,
 
   deferredInstallPrompt: null,
 };
 
 let chatPollTimer = null;
 let chatsListPollTimer = null;
+let incomingCallPollTimer = null;
+let callPollTimer = null;
+let callDurationTimer = null;
+let callRingTimer = null;
+let callPeerConn = null;
+let callLocalStream = null;
+let callRemoteStream = null;
+const dismissedCallIds = new Set();
 let searchDebounce = null;
 let peopleDebounce = null;
 let toastTimer = null;
@@ -160,6 +176,8 @@ function clearModalState() {
   state.commentsModal = null;
   state.storyModal = null;
   state.authModal = null;
+  state.authNotice = '';
+  state.pendingConfirmEmail = '';
   state.peopleModalOpen = false;
   state.createModal = null;
   state.editProfileOpen = false;
@@ -171,6 +189,7 @@ function clearModalState() {
 }
 
 function closeAllModals() {
+  if (state.activeCall) return;
   const hadListing = Boolean(state.listingModal);
   clearModalState();
   renderModals();
@@ -207,7 +226,7 @@ function stopVoiceRecording(send = false) {
 async function startVoiceRecording() {
   if (!state.activeChat || !state.user) return;
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-    showToast('Запись голоса не поддерживается в этом браузере');
+    showToast(getRtcErrorMessage(null));
     return;
   }
   try {
@@ -279,20 +298,318 @@ function applyTheme() {
   document.documentElement.dataset.theme = effectiveTheme();
 }
 
-function showToast(text) {
+function showToast(text, opts = {}) {
   const wrap = document.getElementById('toast-root');
   if (!wrap) return;
-  wrap.innerHTML = `<div class="toast">${escapeHtml(text)}</div>`;
+  const chatAttr = opts.chatId ? ` data-open-chat-toast="${escapeHtml(opts.chatId)}"` : '';
+  const cls = opts.chatId ? 'toast clickable' : 'toast';
+  wrap.innerHTML = `<div class="${cls}"${chatAttr}>${escapeHtml(text)}</div>`;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     wrap.innerHTML = '';
-  }, 2600);
+  }, opts.durationMs || (opts.chatId ? 4200 : 2600));
+}
+
+function playTone(kind = 'msg') {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const playNote = (freq, startOffset, dur, vol = 0.05) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.001, ctx.currentTime + startOffset);
+      gain.gain.exponentialRampToValueAtTime(vol, ctx.currentTime + startOffset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + startOffset);
+      osc.stop(ctx.currentTime + startOffset + dur);
+    };
+    if (kind === 'ring') {
+      playNote(523.25, 0, 0.22, 0.07);
+      playNote(659.25, 0.24, 0.28, 0.07);
+    } else {
+      playNote(587.33, 0, 0.12, 0.045);
+      playNote(880, 0.11, 0.16, 0.04);
+    }
+    setTimeout(() => ctx.close().catch(() => {}), 800);
+  } catch {}
+}
+
+function notifyBrowser(title, body, onClickChatId = null) {
+  try {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    const n = new Notification(title, { body, icon: '/assets/icon-512.svg' });
+    if (onClickChatId) {
+      n.onclick = () => {
+        window.focus?.();
+        const found = state.chatItems.find((x) => x.chat.id === onClickChatId);
+        if (found) {
+          state.tab = 'chats';
+          renderChrome();
+          openChatByItem(found);
+        }
+      };
+    }
+  } catch {}
+}
+
+function getRtcErrorMessage(err) {
+  if (!window.isSecureContext) {
+    return 'Для звонков и микрофона нужен защищённый сайт https:// (после включения HTTPS)';
+  }
+  if (err?.name === 'NotAllowedError') {
+    return 'Разрешите доступ к микрофону в настройках браузера';
+  }
+  return err?.message || 'Не удалось подключить звонок';
+}
+
+function waitForIceComplete(pc, timeoutMs = 1500) {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, timeoutMs);
+    function done() {
+      clearTimeout(timer);
+      pc.removeEventListener('icegatheringstatechange', onState);
+      resolve();
+    }
+    function onState() {
+      if (pc.iceGatheringState === 'complete') done();
+    }
+    pc.addEventListener('icegatheringstatechange', onState);
+  });
+}
+
+function cleanupCall(closeModal = true) {
+  clearInterval(callPollTimer);
+  callPollTimer = null;
+  clearInterval(callDurationTimer);
+  callDurationTimer = null;
+  clearInterval(callRingTimer);
+  callRingTimer = null;
+  try { callPeerConn?.close(); } catch {}
+  callPeerConn = null;
+  try { callLocalStream?.getTracks?.().forEach((tr) => tr.stop()); } catch {}
+  callLocalStream = null;
+  callRemoteStream = null;
+  const audioEl = document.getElementById('call-remote-audio');
+  if (audioEl) audioEl.srcObject = null;
+  if (closeModal && state.activeCall) {
+    state.activeCall = null;
+    renderModals();
+  }
+}
+
+function createCallPeerConnection() {
+  const pc = new RTCPeerConnection({
+    iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }],
+  });
+  callRemoteStream = new MediaStream();
+  pc.ontrack = (ev) => {
+    const stream = ev.streams?.[0];
+    const audioEl = document.getElementById('call-remote-audio');
+    if (stream) {
+      callRemoteStream = stream;
+      if (audioEl) {
+        audioEl.srcObject = stream;
+        audioEl.play?.().catch(() => {});
+      }
+    } else if (ev.track) {
+      callRemoteStream.addTrack(ev.track);
+      if (audioEl) {
+        audioEl.srcObject = callRemoteStream;
+        audioEl.play?.().catch(() => {});
+      }
+    }
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected' && state.activeCall && state.activeCall.status !== 'active') {
+      markCallConnected();
+    } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      if (state.activeCall) endActiveCall('ended');
+    }
+  };
+  return pc;
+}
+
+function markCallConnected() {
+  if (!state.activeCall || state.activeCall.status === 'active') return;
+  clearInterval(callRingTimer);
+  callRingTimer = null;
+  state.activeCall.status = 'active';
+  state.activeCall.seconds = 0;
+  renderModals();
+  clearInterval(callDurationTimer);
+  callDurationTimer = setInterval(() => {
+    if (!state.activeCall || state.activeCall.status !== 'active') return;
+    state.activeCall.seconds += 1;
+    const lbl = document.getElementById('call-status-label');
+    if (lbl) {
+      const s = state.activeCall.seconds;
+      lbl.textContent = `Идёт разговор · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    }
+  }, 1000);
+}
+
+function startActiveCallPolling(callId) {
+  clearInterval(callPollTimer);
+  callPollTimer = setInterval(async () => {
+    if (!state.activeCall || state.activeCall.id !== callId) return;
+    try {
+      const row = await api.fetchCall(callId);
+      if (!row) return;
+      if (row.status === 'declined' || row.status === 'ended') {
+        dismissedCallIds.add(callId);
+        showToast(row.status === 'declined' ? 'Собеседник отклонил звонок' : 'Звонок завершён');
+        cleanupCall(true);
+        return;
+      }
+      if (state.activeCall.direction === 'out' && row.status === 'answered' && state.activeCall.status === 'ringing') {
+        const room = api.safeParseCallRoom(row.room);
+        if (room?.a && callPeerConn) {
+          state.activeCall.status = 'connecting';
+          renderModals();
+          await callPeerConn.setRemoteDescription(new RTCSessionDescription(room.a));
+          markCallConnected();
+        }
+      }
+    } catch {}
+  }, 1400);
+}
+
+async function startAudioCall(peerId) {
+  if (!requireAuth()) return;
+  if (peerId === state.user.id) {
+    showToast('Нельзя позвонить самому себе');
+    return;
+  }
+  if (state.activeCall) {
+    showToast('Уже идёт звонок');
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
+    showToast(getRtcErrorMessage(null));
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    callLocalStream = stream;
+    const peer = state.profiles[peerId] || await api.fetchProfile(peerId);
+    state.profiles[peer.id] = peer;
+
+    const chatItem = state.chatItems.find((x) => x.peer?.id === peerId);
+    const pc = createCallPeerConnection();
+    callPeerConn = pc;
+    stream.getTracks().forEach((tr) => pc.addTrack(tr, stream));
+
+    const offer = await pc.createOffer({ offerToReceiveAudio: true });
+    await pc.setLocalDescription(offer);
+    await waitForIceComplete(pc);
+
+    const created = await api.createCall({
+      chatId: chatItem?.chat?.id || null,
+      callerId: state.user.id,
+      calleeId: peerId,
+      offerSdp: pc.localDescription,
+    });
+    if (!created) throw new Error('Не удалось создать звонок');
+
+    dismissedCallIds.add(created.id);
+    state.activeCall = { id: created.id, direction: 'out', status: 'ringing', peer, muted: false, seconds: 0 };
+    renderModals();
+    clearInterval(callRingTimer);
+    callRingTimer = setInterval(() => playTone('ring'), 3200);
+    startActiveCallPolling(created.id);
+  } catch (err) {
+    cleanupCall(true);
+    showToast(getRtcErrorMessage(err));
+  }
+}
+
+async function acceptIncomingCall() {
+  const c = state.activeCall;
+  if (!c || c.direction !== 'in' || c.status !== 'ringing') return;
+  if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
+    showToast(getRtcErrorMessage(null));
+    await endActiveCall('declined');
+    return;
+  }
+  try {
+    clearInterval(callRingTimer);
+    callRingTimer = null;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    callLocalStream = stream;
+    c.status = 'connecting';
+    renderModals();
+
+    const row = await api.fetchCall(c.id);
+    const room = api.safeParseCallRoom(row?.room);
+    if (!room?.o) throw new Error('Сигнал вызова устарел');
+
+    const pc = createCallPeerConnection();
+    callPeerConn = pc;
+    stream.getTracks().forEach((tr) => pc.addTrack(tr, stream));
+
+    await pc.setRemoteDescription(new RTCSessionDescription(room.o));
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await waitForIceComplete(pc);
+
+    await api.answerCall(c.id, { o: room.o, a: pc.localDescription });
+    markCallConnected();
+  } catch (err) {
+    showToast(getRtcErrorMessage(err));
+    await endActiveCall('ended');
+  }
+}
+
+async function endActiveCall(finalStatus = 'ended') {
+  const callId = state.activeCall?.id;
+  if (callId) {
+    dismissedCallIds.add(callId);
+    api.updateCallStatus(callId, finalStatus).catch(() => {});
+  }
+  cleanupCall(true);
+}
+
+function toggleCallMute() {
+  if (!state.activeCall || !callLocalStream) return;
+  const nextMuted = !state.activeCall.muted;
+  state.activeCall.muted = nextMuted;
+  callLocalStream.getAudioTracks().forEach((tr) => { tr.enabled = !nextMuted; });
+  renderModals();
+}
+
+function setupIncomingCallPolling() {
+  if (incomingCallPollTimer || !state.user) return;
+  incomingCallPollTimer = setInterval(async () => {
+    if (!state.user || state.activeCall) return;
+    try {
+      const list = await api.fetchIncomingCalls(state.user.id);
+      const call = list.find((x) => !dismissedCallIds.has(x.id));
+      if (!call) return;
+      dismissedCallIds.add(call.id);
+      const caller = state.profiles[call.caller_id] || await api.fetchProfile(call.caller_id).catch(() => ({ id: call.caller_id, username: 'user' }));
+      state.profiles[caller.id] = caller;
+      state.activeCall = { id: call.id, direction: 'in', status: 'ringing', peer: caller, muted: false, seconds: 0 };
+      renderModals();
+      playTone('ring');
+      clearInterval(callRingTimer);
+      callRingTimer = setInterval(() => playTone('ring'), 3000);
+      notifyBrowser(`Входящий звонок · @${caller.username}`, 'Откройте LotSell, чтобы ответить');
+      startActiveCallPolling(call.id);
+    } catch {}
+  }, 2400);
 }
 
 function requireAuth() {
   if (state.user) return true;
   state.authModal = 'login';
   state.authError = '';
+  state.authNotice = '';
   renderModals();
   showToast('Войдите или создайте аккаунт LotSell');
   return false;
@@ -313,6 +630,7 @@ function mountShell() {
     </div>
     <div id="modal-root"></div>
     <div class="toast-wrap" id="toast-root"></div>
+    <audio id="call-remote-audio" autoplay playsinline style="display:none;"></audio>
   `;
   renderChrome();
   renderView();
@@ -376,6 +694,15 @@ function renderChrome() {
     `;
   }
 
+  const notifCount = (state.totalUnread || 0) + (state.pendingFollowReqCount || 0);
+  const notifDot = notifCount > 0 ? `<span class="notif-dot">${notifCount > 99 ? '99+' : notifCount}</span>` : '';
+  document.body?.classList?.toggle('chat-thread-active', state.tab === 'chats' && Boolean(state.activeChat));
+  try {
+    document.title = state.totalUnread > 0
+      ? `(${state.totalUnread}) LotSell — Приватный маркетплейс и шоурум`
+      : 'LotSell — Приватный маркетплейс и шоурум';
+  } catch {}
+
   const mobHeader = document.getElementById('mobile-header-root');
   if (mobHeader) {
     mobHeader.innerHTML = `
@@ -385,8 +712,8 @@ function renderChrome() {
       </button>
 
       <div style="display:flex;align-items:center;gap:8px;">
-        <button type="button" class="icon-btn" style="width:34px;height:34px;display:${state.user ? 'inline-flex' : 'none'};" data-open-notifications="1" title="Уведомления">${icons.bell}</button>
-        <button type="button" class="icon-btn" style="width:34px;height:34px;" data-open-people="1" title="Поиск людей">${icons.users}</button>
+        <button type="button" class="icon-btn notif-btn" style="width:34px;height:34px;display:${state.user ? 'inline-flex' : 'none'};" data-open-notifications="1" title="Уведомления">${icons.bell}${notifDot}</button>
+        <button type="button" class="icon-btn" style="width:34px;height:34px;" data-open-people="1" title="Поиск людей и объявлений">${icons.users}</button>
         <button type="button" class="icon-btn" style="width:34px;height:34px;" data-set-theme="${eff === 'dark' ? 'light' : 'dark'}" title="Сменить тему">
           ${eff === 'dark' ? icons.sun : icons.moon}
         </button>
@@ -419,11 +746,11 @@ function renderChrome() {
         <div class="topbar-actions">
           <div class="search-box" id="topbar-search-wrap" style="display:${showSearch ? 'block' : 'none'};">
             ${icons.search}
-            <input class="search-input" type="text" placeholder="Поиск лотов и постов…" value="${escapeHtml(state.searchQuery)}" data-global-search="1" />
+            <input class="search-input" type="text" placeholder="Поиск лотов, @юзернеймов…" value="${escapeHtml(state.searchQuery)}" data-global-search="1" />
             <button type="button" class="search-clear" data-clear-search="1" style="display:${state.searchQuery ? 'inline-flex' : 'none'};">×</button>
           </div>
-          <button type="button" class="icon-btn" id="topbar-notif-btn" data-open-notifications="1" title="Уведомления" style="display:${state.user ? 'inline-flex' : 'none'};">${icons.bell}</button>
-          <button type="button" class="icon-btn" data-open-people="1" title="Найти людей">${icons.users}</button>
+          <button type="button" class="icon-btn notif-btn" id="topbar-notif-btn" data-open-notifications="1" title="Уведомления" style="display:${state.user ? 'inline-flex' : 'none'};">${icons.bell}${notifDot}</button>
+          <button type="button" class="icon-btn" data-open-people="1" title="Поиск людей и объявлений">${icons.users}</button>
           <button type="button" class="icon-btn" id="topbar-theme-btn" data-set-theme="${eff === 'dark' ? 'light' : 'dark'}" title="Переключить тему">
             ${eff === 'dark' ? icons.sun : icons.moon}
           </button>
@@ -435,7 +762,10 @@ function renderChrome() {
       const sw = document.getElementById('topbar-search-wrap');
       if (sw) sw.style.display = showSearch ? 'block' : 'none';
       const nb = document.getElementById('topbar-notif-btn');
-      if (nb) nb.style.display = state.user ? 'inline-flex' : 'none';
+      if (nb) {
+        nb.style.display = state.user ? 'inline-flex' : 'none';
+        nb.innerHTML = `${icons.bell}${notifDot}`;
+      }
       const clr = topbar.querySelector('[data-clear-search="1"]');
       if (clr) clr.style.display = state.searchQuery ? 'inline-flex' : 'none';
       if (!isFocused && existingInput.value !== state.searchQuery) existingInput.value = state.searchQuery;
@@ -470,6 +800,7 @@ function renderChrome() {
 }
 
 function renderView() {
+  document.body?.classList?.toggle('chat-thread-active', state.tab === 'chats' && Boolean(state.activeChat));
   const root = document.getElementById('view-root');
   if (!root) return;
 
@@ -517,7 +848,8 @@ function renderModals() {
     renderOfferModal(state) +
     renderNotificationsModal(state) +
     renderVerifyRequestModal(state) +
-    renderAdminModal(state);
+    renderAdminModal(state) +
+    renderCallModal(state);
 }
 
 function scrollMessagesToBottom() {
@@ -577,8 +909,10 @@ async function applyRouteFromUrl() {
 // MARK: Data Loaders
 async function initSession() {
   const publicLoad = Promise.all([loadMarket(), loadClub()]);
+  let authCb = { confirmed: false };
   try {
-    const user = await api.getSessionUser();
+    authCb = await api.consumeAuthCallbackFromUrl();
+    const user = authCb.user || await api.getSessionUser();
     state.user = user;
     if (user) {
       await loadAccountData(user.id);
@@ -588,11 +922,16 @@ async function initSession() {
   }
   await publicLoad;
   await applyRouteFromUrl();
+  if (authCb.confirmed) {
+    showToast('Email подтверждён! Добро пожаловать в LotSell!');
+  } else if (authCb.error) {
+    showToast(authCb.error);
+  }
 }
 
 async function loadAccountData(uid) {
   try {
-    const [profile, favs, listingReps, postLikes, postReps, following, isAdmin] = await Promise.all([
+    const [profile, favs, listingReps, postLikes, postReps, following, isAdmin, notifRes] = await Promise.all([
       api.fetchProfile(uid),
       api.fetchFavoriteIds(uid),
       api.fetchMyListingRepostIds(uid),
@@ -600,6 +939,7 @@ async function loadAccountData(uid) {
       api.fetchMyPostRepostIds(uid),
       api.fetchFollowingIds(uid),
       api.checkIsAdmin(uid),
+      api.fetchNotifications(uid).catch(() => ({ requests: [], events: [] })),
     ]);
     state.myProfile = profile;
     state.profiles[uid] = profile;
@@ -609,9 +949,11 @@ async function loadAccountData(uid) {
     state.postRepostIds = postReps;
     state.followingIds = following;
     state.isAdmin = Boolean(isAdmin);
+    state.pendingFollowReqCount = notifRes.requests?.length || 0;
     api.updateLastSeen(uid).catch(() => {});
     await loadChatsList();
     setupChatsListRealtime();
+    setupIncomingCallPolling();
   } catch (err) {
     console.error('loadAccountData:', err);
   }
@@ -620,16 +962,20 @@ async function loadAccountData(uid) {
 
 async function loadMarket() {
   state.loadingMarket = true;
+  const q = state.searchQuery.trim();
   if (state.tab === 'market') renderView();
   try {
+    const matchedUsers = q ? await api.searchUsers(q, state.user?.id) : [];
+    state.marketMatchedUsers = matchedUsers;
     state.listings = await api.fetchListings({
       category: state.marketFilters.category,
-      query: state.searchQuery,
+      query: q,
       city: state.marketFilters.city,
       minPrice: Number(state.marketFilters.minPrice) || 0,
       maxPrice: Number(state.marketFilters.maxPrice) || 0,
       sort: state.marketFilters.sort,
       verifiedOnly: state.marketFilters.verifiedOnly,
+      sellerIds: matchedUsers.map((u) => u.id),
     });
   } catch (err) {
     console.error('loadMarket:', err);
@@ -801,6 +1147,7 @@ async function openListingDetail(id) {
       api.fetchSimilarListings(listing),
     ]);
     if (seller) state.profiles[seller.id] = seller;
+    state.peopleModalOpen = false;
     state.listingModal = { listing, seller, stats, similar, photoIdx: 0 };
     renderModals();
     syncUrl();
@@ -831,24 +1178,43 @@ function stopRealtimeTimers() {
   chatPollTimer = null;
   clearInterval(chatsListPollTimer);
   chatsListPollTimer = null;
+  clearInterval(incomingCallPollTimer);
+  incomingCallPollTimer = null;
+  cleanupCall(true);
 }
 
 function setupChatsListRealtime() {
   if (chatsListPollTimer || !state.user) return;
   chatsListPollTimer = setInterval(async () => {
-    if (!state.user || document.hidden) return;
+    if (!state.user) return;
     try {
+      const prevMap = new Map(state.chatItems.map((x) => [x.chat.id, x]));
       const next = await api.fetchChatItems(state.user.id);
       const sigBefore = state.chatItems.map((x) => `${x.chat.id}:${x.chat.last_message_at}:${x.unread}`).join('|');
       const sigAfter = next.map((x) => `${x.chat.id}:${x.chat.last_message_at}:${x.unread}`).join('|');
       if (sigBefore !== sigAfter) {
+        const newlyMessaged = next.find((item) => {
+          const prev = prevMap.get(item.chat.id);
+          const grewUnread = item.unread > (prev?.unread || 0);
+          const notCurrentlyReading = state.tab !== 'chats' || state.activeChat?.chat?.id !== item.chat.id || document.hidden;
+          return grewUnread && notCurrentlyReading;
+        });
+
         state.chatItems = next;
         state.totalUnread = next.reduce((acc, x) => acc + (x.unread || 0), 0);
         renderChrome();
         if (state.tab === 'chats' && !state.activeChat) renderView();
+
+        if (newlyMessaged) {
+          const uname = newlyMessaged.peer?.username || 'пользователь';
+          const preview = MessagePayload.preview(newlyMessaged.chat.last_message);
+          playTone('msg');
+          showToast(`💬 @${uname}: ${preview}`, { chatId: newlyMessaged.chat.id });
+          notifyBrowser(`@${uname} · LotSell`, preview, newlyMessaged.chat.id);
+        }
       }
     } catch {}
-  }, 6000);
+  }, 4000);
 }
 
 function setupActiveChatRealtime(chatId) {
@@ -929,7 +1295,78 @@ function bindEvents() {
     if (authBtn) {
       state.authModal = authBtn.getAttribute('data-open-auth');
       state.authError = '';
+      state.authNotice = '';
+      state.pendingConfirmEmail = '';
       renderModals();
+      return;
+    }
+
+    const resendBtn = t.closest('[data-resend-confirm]');
+    if (resendBtn) {
+      const email = resendBtn.getAttribute('data-resend-confirm');
+      if (!email) return;
+      try {
+        await api.resendSignupEmail(email);
+        showToast('Письмо отправлено повторно!');
+      } catch (err) {
+        showToast(err.message || 'Не удалось отправить письмо');
+      }
+      return;
+    }
+
+    const toastChatBtn = t.closest('[data-open-chat-toast], [data-open-chat-from-notif]');
+    if (toastChatBtn) {
+      const cid = toastChatBtn.getAttribute('data-open-chat-toast') || toastChatBtn.getAttribute('data-open-chat-from-notif');
+      const wrap = document.getElementById('toast-root');
+      if (wrap) wrap.innerHTML = '';
+      closeAllModals();
+      const found = state.chatItems.find((x) => x.chat.id === cid);
+      if (found) {
+        state.tab = 'chats';
+        renderChrome();
+        await openChatByItem(found);
+      }
+      return;
+    }
+
+    if (t.closest('[data-enable-push]')) {
+      if (typeof Notification === 'undefined') {
+        showToast('Уведомления не поддерживаются в этом браузере');
+        return;
+      }
+      if (!window.isSecureContext) {
+        showToast('Системные уведомления заработают после включения HTTPS');
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      renderModals();
+      showToast(perm === 'granted' ? 'Уведомления включены!' : 'Разрешение не выдано');
+      return;
+    }
+
+    const callBtn = t.closest('[data-start-call]');
+    if (callBtn) {
+      await startAudioCall(callBtn.getAttribute('data-start-call'));
+      return;
+    }
+
+    if (t.closest('[data-accept-call]')) {
+      await acceptIncomingCall();
+      return;
+    }
+
+    if (t.closest('[data-decline-call]')) {
+      await endActiveCall('declined');
+      return;
+    }
+
+    if (t.closest('[data-end-call]')) {
+      await endActiveCall('ended');
+      return;
+    }
+
+    if (t.closest('[data-mute-call]')) {
+      toggleCallMute();
       return;
     }
 
@@ -1033,6 +1470,8 @@ function bindEvents() {
       renderModals();
       try {
         const data = await api.fetchNotifications(state.user.id);
+        state.pendingFollowReqCount = data.requests?.length || 0;
+        renderChrome();
         if (state.notificationsModal) {
           state.notificationsModal = { loading: false, ...data };
           renderModals();
@@ -1050,6 +1489,8 @@ function bindEvents() {
       try {
         await api.acceptFollowRequest(rid, state.user.id);
         state.notificationsModal.requests = state.notificationsModal.requests.filter((r) => r.profile.id !== rid);
+        state.pendingFollowReqCount = state.notificationsModal.requests.length;
+        renderChrome();
         renderModals();
         showToast('Запрос в подписчики принят');
       } catch (err) {
@@ -1063,6 +1504,8 @@ function bindEvents() {
       const rid = declineReqBtn.getAttribute('data-decline-req');
       await api.declineFollowRequest(rid, state.user.id);
       state.notificationsModal.requests = state.notificationsModal.requests.filter((r) => r.profile.id !== rid);
+      state.pendingFollowReqCount = state.notificationsModal.requests.length;
+      renderChrome();
       renderModals();
       showToast('Запрос отклонён');
       return;
@@ -1308,6 +1751,7 @@ function bindEvents() {
       state.user = null;
       state.myProfile = null;
       state.isAdmin = false;
+      state.pendingFollowReqCount = 0;
       state.chatItems = [];
       state.activeChat = null;
       state.chatReplyTo = null;
@@ -1323,8 +1767,22 @@ function bindEvents() {
     // People modal
     if (t.closest('[data-open-people]')) {
       state.peopleModalOpen = true;
+      state.peopleMode = 'users';
       state.peopleQuery = '';
       state.peopleResults = await api.searchUsers('', state.user?.id);
+      state.peopleListingsResults = [];
+      renderModals();
+      return;
+    }
+
+    const peopleModeBtn = t.closest('[data-people-mode]');
+    if (peopleModeBtn) {
+      state.peopleMode = peopleModeBtn.getAttribute('data-people-mode');
+      if (state.peopleMode === 'listings') {
+        state.peopleListingsResults = await api.searchListingsWithSellers(state.peopleQuery);
+      } else {
+        state.peopleResults = await api.searchUsers(state.peopleQuery, state.user?.id);
+      }
       renderModals();
       return;
     }
@@ -1641,11 +2099,21 @@ function bindEvents() {
       state.peopleQuery = t.value;
       clearTimeout(peopleDebounce);
       peopleDebounce = setTimeout(async () => {
-        state.peopleResults = await api.searchUsers(state.peopleQuery, state.user?.id);
+        if (state.peopleMode === 'listings') {
+          state.peopleListingsResults = await api.searchListingsWithSellers(state.peopleQuery);
+        } else {
+          state.peopleResults = await api.searchUsers(state.peopleQuery, state.user?.id);
+        }
         renderModals();
         const inp = document.querySelector('[data-people-search="1"]');
         if (inp) { inp.focus(); const len = inp.value.length; inp.setSelectionRange(len, len); }
       }, 220);
+    }
+  });
+
+  document.addEventListener('focusin', (e) => {
+    if (e.target.matches('[data-composer-input="1"]')) {
+      setTimeout(scrollMessagesToBottom, 260);
     }
   });
 
@@ -1746,21 +2214,38 @@ function bindEvents() {
       const username = String(fd.get('username') || '').trim().toLowerCase();
       state.authBusy = true;
       state.authError = '';
+      state.authNotice = '';
       renderModals();
       try {
-        const user = mode === 'register'
-          ? await api.signUp(email, password, username)
-          : await api.signIn(email, password);
-        state.user = user;
+        if (mode === 'register') {
+          const res = await api.signUp(email, password, username);
+          if (res.needsConfirmation) {
+            state.authModal = 'login';
+            state.pendingConfirmEmail = email;
+            state.authNotice = `Письмо со ссылкой подтверждения отправлено на ${email}. Откройте его, подтвердите почту и затем нажмите «Войти».`;
+            showToast('Проверьте почту для подтверждения аккаунта');
+            return;
+          }
+          state.user = res.user;
+        } else {
+          state.user = await api.signIn(email, password);
+        }
         state.authModal = null;
-        await loadAccountData(user.id);
+        state.authNotice = '';
+        state.pendingConfirmEmail = '';
+        await loadAccountData(state.user.id);
         renderChrome();
         renderModals();
         await Promise.all([loadMarket(), loadClub()]);
-        if (state.tab === 'profile') await openProfile(user.id, false);
+        if (state.tab === 'profile') await openProfile(state.user.id, false);
         showToast('Добро пожаловать в LotSell!');
       } catch (err) {
-        state.authError = err.message || 'Ошибка авторизации';
+        const msg = err.message || 'Ошибка авторизации';
+        if (/email not confirmed/i.test(msg)) {
+          state.pendingConfirmEmail = email;
+          state.authNotice = 'Сначала подтвердите email по ссылке из письма — можно отправить письмо повторно ниже.';
+        }
+        state.authError = msg;
       } finally {
         state.authBusy = false;
         renderModals();

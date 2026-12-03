@@ -100,6 +100,29 @@ export function renderMarketView(state) {
     </div>
 
     ${
+      state.searchQuery.trim() && state.marketMatchedUsers?.length
+        ? `<div class="matched-users-strip">
+             ${state.marketMatchedUsers
+               .slice(0, 10)
+               .map(
+                 (u) => `
+               <button type="button" class="matched-user-pill" data-open-profile="${escapeHtml(u.id)}">
+                 ${renderAvatar(u, 34)}
+                 <div>
+                   <div style="display:flex;align-items:center;gap:4px;font-size:13px;font-weight:600;">
+                     <span>${escapeHtml(u.display_name || u.username)}</span>
+                     ${u.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
+                   </div>
+                   <div style="font-size:11.5px;color:var(--text-3);">@${escapeHtml(u.username)}${u.city ? ` · ${escapeHtml(u.city)}` : ''}</div>
+                 </div>
+               </button>`
+               )
+               .join('')}
+           </div>`
+        : ''
+    }
+
+    ${
       state.loadingMarket
         ? `<div class="market-grid">${Array.from({ length: 8 }).map(() => `<div class="skeleton" style="height:285px;"></div>`).join('')}</div>`
         : state.listings.length

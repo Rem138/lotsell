@@ -197,21 +197,99 @@ export const api = {
   },
 
   async signUp(email, password, username) {
-    const { res, data } = await fetchJson(`${SUPABASE_URL}/auth/v1/signup`, {
+    const redirectTo = `${window.location.origin}${window.location.pathname}`;
+    const { res, data } = await fetchJson(`${SUPABASE_URL}/auth/v1/signup?redirect_to=${encodeURIComponent(redirectTo)}`, {
       method: 'POST',
       headers: {
         apikey: SUPABASE_KEY,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ email, password, data: { username } }),
+      body: JSON.stringify({
+        email,
+        password,
+        data: { username },
+        options: { emailRedirectTo: redirectTo },
+      }),
     });
     if (!res.ok) throw new Error(extractApiError(data, res.status));
     const session = normalizeSession(data);
     if (!session) {
-      throw new Error('Аккаунт создан, но требуется подтвердить email (или отключите Confirm email в Supabase → Authentication → Email).');
+      return { user: data?.user || data, needsConfirmation: true, email };
     }
     writeSession(session);
-    return session.user;
+    return { user: session.user, needsConfirmation: false, email };
+  },
+
+  async resendSignupEmail(email) {
+    const redirectTo = `${window.location.origin}${window.location.pathname}`;
+    const { res, data } = await fetchJson(`${SUPABASE_URL}/auth/v1/resend`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_KEY,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        type: 'signup',
+        email,
+        options: { emailRedirectTo: redirectTo },
+      }),
+    });
+    if (!res.ok) throw new Error(extractApiError(data, res.status));
+    return true;
+  },
+
+  async consumeAuthCallbackFromUrl() {
+    try {
+      const hashRaw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
+      const hashParams = new URLSearchParams(hashRaw);
+      const searchParams = new URLSearchParams(window.location.search);
+
+      const errDesc = hashParams.get('error_description') || searchParams.get('error_description');
+      if (errDesc) {
+        history.replaceState(null, '', window.location.pathname);
+        return { confirmed: false, error: decodeURIComponent(errDesc.replaceAll('+', ' ')) };
+      }
+
+      const accessToken = hashParams.get('access_token');
+      const refreshToken = hashParams.get('refresh_token');
+      const type = hashParams.get('type') || searchParams.get('type') || 'signup';
+
+      if (accessToken) {
+        const { res, data: user } = await fetchJson(`${SUPABASE_URL}/auth/v1/user`, {
+          headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${accessToken}` },
+        });
+        if (res.ok && user?.id) {
+          writeSession({
+            access_token: accessToken,
+            refresh_token: refreshToken || null,
+            expires_at: Math.floor(Date.now() / 1000) + (Number(hashParams.get('expires_in')) || 3600),
+            user,
+          });
+          history.replaceState(null, '', window.location.pathname);
+          return { confirmed: true, type, user };
+        }
+      }
+
+      const tokenHash = searchParams.get('token_hash');
+      if (tokenHash) {
+        const { res, data } = await fetchJson(`${SUPABASE_URL}/auth/v1/verify`, {
+          method: 'POST',
+          headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token_hash: tokenHash, type }),
+        });
+        history.replaceState(null, '', window.location.pathname);
+        if (!res.ok) return { confirmed: false, error: extractApiError(data, res.status) };
+        const session = normalizeSession(data);
+        if (session) {
+          writeSession(session);
+          return { confirmed: true, type, user: session.user };
+        }
+        return { confirmed: true, type };
+      }
+    } catch (err) {
+      return { confirmed: false, error: err?.message || '' };
+    }
+    return { confirmed: false };
   },
 
   async signOut() {
@@ -256,8 +334,11 @@ export const api = {
 
   async searchUsers(q, currentUserId = null) {
     const clean = String(q || '').replace(/^@+/, '').trim();
-    const p = new URLSearchParams({ select: '*', order: 'username.asc', limit: '30' });
-    if (clean) p.set('username', `ilike.*${clean}*`);
+    const p = new URLSearchParams({ select: '*', order: 'verified.desc,username.asc', limit: '30' });
+    if (clean) {
+      const safe = clean.replaceAll('"', '').replaceAll(',', ' ');
+      p.set('or', `(username.ilike."*${safe}*",display_name.ilike."*${safe}*",city.ilike."*${safe}*")`);
+    }
     const { data } = await rest(`profiles?${p}`).catch(() => ({ data: [] }));
     return (data || []).filter((item) => !currentUserId || item.id !== currentUserId);
   },
@@ -309,7 +390,7 @@ export const api = {
   },
 
   // MARK: Listings
-  async fetchListings({ category = 'Все', query = '', city = '', minPrice = 0, maxPrice = 0, sort = 'newest', verifiedOnly = false } = {}) {
+  async fetchListings({ category = 'Все', query = '', city = '', minPrice = 0, maxPrice = 0, sort = 'newest', verifiedOnly = false, sellerIds = [] } = {}) {
     const p = new URLSearchParams({
       select: '*',
       status: 'in.(active,reserved)',
@@ -317,7 +398,11 @@ export const api = {
       limit: '120',
     });
     if (category && category !== 'Все') p.set('category', `eq.${category}`);
-    if (query.trim()) p.set('title', `ilike.*${query.trim()}*`);
+    if (query.trim()) {
+      const safe = query.trim().replace(/^@+/, '').replaceAll('"', '').replaceAll(',', ' ');
+      const sellerClause = sellerIds?.length ? `,user_id.in.(${sellerIds.join(',')})` : '';
+      p.set('or', `(title.ilike."*${safe}*",description.ilike."*${safe}*",city.ilike."*${safe}*"${sellerClause})`);
+    }
     if (city.trim()) p.set('city', `ilike.*${city.trim()}*`);
     if (minPrice > 0 && maxPrice > 0) {
       p.append('price', `gte.${minPrice}`);
@@ -1028,5 +1113,81 @@ export const api = {
       method: 'PATCH',
       body: { status: approved ? 'approved' : 'rejected' },
     });
+  },
+
+  // MARK: Search Listings with Sellers
+  async searchListingsWithSellers(query) {
+    const listings = await api.fetchListings({ query: String(query || '').trim() });
+    const top = listings.slice(0, 24);
+    const profiles = await api.fetchProfilesByIds(top.map((l) => l.user_id));
+    return top.map((listing) => ({
+      listing,
+      seller: profiles[String(listing.user_id).toLowerCase()] || null,
+    }));
+  },
+
+  // MARK: Calls (WebRTC Signaling over calls table)
+  safeParseCallRoom(room) {
+    if (!room) return null;
+    try {
+      const parsed = JSON.parse(room);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async createCall({ chatId = null, callerId, calleeId, offerSdp }) {
+    const { data } = await rest('calls?select=*', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: {
+        chat_id: chatId || null,
+        caller_id: callerId,
+        callee_id: calleeId,
+        room: JSON.stringify({ o: offerSdp }),
+        status: 'ringing',
+      },
+    });
+    return data?.[0] || null;
+  },
+
+  async fetchCall(callId) {
+    const p = new URLSearchParams({ select: '*', id: `eq.${callId}`, limit: '1' });
+    const { data } = await rest(`calls?${p}`).catch(() => ({ data: [] }));
+    return data?.[0] || null;
+  },
+
+  async answerCall(callId, roomObj) {
+    const p = new URLSearchParams({ id: `eq.${callId}`, select: '*' });
+    const { data } = await rest(`calls?${p}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: { status: 'answered', room: JSON.stringify(roomObj) },
+    });
+    return data?.[0] || null;
+  },
+
+  async updateCallStatus(callId, status) {
+    const p = new URLSearchParams({ id: `eq.${callId}` });
+    await rest(`calls?${p}`, {
+      method: 'PATCH',
+      body: { status },
+    }).catch(() => {});
+  },
+
+  async fetchIncomingCalls(myId) {
+    if (!myId) return [];
+    const since = new Date(Date.now() - 45_000).toISOString();
+    const p = new URLSearchParams({
+      select: '*',
+      callee_id: `eq.${myId}`,
+      status: 'eq.ringing',
+      created_at: `gte.${since}`,
+      order: 'created_at.desc',
+      limit: '3',
+    });
+    const { data } = await rest(`calls?${p}`).catch(() => ({ data: [] }));
+    return data || [];
   },
 };

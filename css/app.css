@@ -1298,16 +1298,27 @@ img {
   display: flex;
   align-items: flex-end;
   gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.chat-composer .icon-btn {
+  flex-shrink: 0;
 }
 
 .composer-input {
   flex: 1;
+  min-width: 0;
+  width: 0;
   min-height: 40px;
   max-height: 120px;
   padding: 9px 14px;
   border-radius: 20px;
   border: 1px solid var(--border);
   background: var(--surface-elevated);
+  font-size: 14.5px;
+  line-height: 1.35;
   resize: none;
   outline: none;
 }
@@ -1650,8 +1661,8 @@ img {
   /* Mobile Chat Drill-down */
   .chats-shell {
     grid-template-columns: 1fr;
-    height: calc(100dvh - 150px);
-    min-height: 440px;
+    height: calc(100dvh - 154px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    min-height: 360px;
   }
 
   .chats-shell:not(.thread-open) .chat-thread-pane {
@@ -1664,6 +1675,57 @@ img {
 
   .chats-shell.thread-open .chat-back-btn {
     display: inline-flex;
+  }
+
+  body.chat-thread-active .mobile-dock {
+    display: none;
+  }
+
+  body.chat-thread-active .main-area {
+    padding-bottom: 0;
+  }
+
+  body.chat-thread-active .page-content {
+    padding: 0;
+  }
+
+  body.chat-thread-active .chats-shell.thread-open {
+    height: calc(100dvh - 54px - env(safe-area-inset-top));
+    min-height: 0;
+    border-radius: 0;
+    border: none;
+  }
+
+  .chat-thread-head {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .messages-scroll {
+    padding: 12px;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .msg-row {
+    max-width: 84%;
+  }
+
+  .chat-composer {
+    padding: 8px 10px;
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+    gap: 6px;
+  }
+
+  .chat-composer .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .composer-input {
+    font-size: 16px;
+    padding: 8px 12px;
+    min-height: 38px;
   }
 
   .modal-backdrop {
@@ -1901,4 +1963,121 @@ img {
   .post-actions {
     gap: 10px;
   }
+}
+
+/* Notifications Badge, Matched Users & Calls */
+.notif-btn {
+  position: relative;
+}
+
+.notif-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--danger);
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--bg);
+}
+
+.toast.clickable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.matched-users-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 2px 0 14px;
+  margin-bottom: 12px;
+  scrollbar-width: none;
+}
+
+.matched-users-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.matched-user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  text-align: left;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease;
+}
+
+.matched-user-pill:hover {
+  border-color: var(--border-strong);
+}
+
+.call-card {
+  max-width: 360px;
+  padding: 28px 22px;
+  text-align: center;
+  align-items: center;
+  gap: 16px;
+}
+
+.call-avatar-ring {
+  padding: 6px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  animation: callPulse 1.6s infinite ease-in-out;
+}
+
+@keyframes callPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.25); }
+  50% { box-shadow: 0 0 0 12px rgba(255, 255, 255, 0); }
+}
+
+.call-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin-top: 8px;
+}
+
+.call-circle-btn {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+}
+
+.call-circle-btn.accept {
+  background: var(--ok);
+  color: #FFFFFF;
+}
+
+.call-circle-btn.decline {
+  background: var(--danger);
+  color: #FFFFFF;
+}
+
+.call-circle-btn.mute {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.call-circle-btn.mute.active {
+  background: var(--accent);
+  color: var(--accent-fg);
 }
