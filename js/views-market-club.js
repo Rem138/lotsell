@@ -8,14 +8,14 @@ import {
   getGroupsForCategory,
   getSubcatsForGroup,
   parseListingSpecs,
-} from './config.js?v=12';
+} from './config.js?v=13';
 import {
   icons,
   renderAvatar,
   renderTrustPill,
   renderListingCard,
   renderPostCard,
-} from './ui-components.js?v=12';
+} from './ui-components.js?v=13';
 
 export function renderShowcaseHero(state) {
   if (state.user || state.heroDismissed) return '';

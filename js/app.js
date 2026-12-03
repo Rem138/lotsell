@@ -10,9 +10,9 @@ import {
   escapeHtml,
   MessagePayload,
   compressImageFile,
-} from './config.js?v=12';
-import { api } from './api.js?v=12';
-import { LS_MARK_SVG, icons, renderAvatar, renderTrustPill, renderMessageBubble } from './ui-components.js?v=12';
+} from './config.js?v=13';
+import { api } from './api.js?v=13';
+import { LS_MARK_SVG, icons, renderAvatar, renderTrustPill, renderMessageBubble } from './ui-components.js?v=13';
 import {
   renderMarketView,
   renderClubView,
@@ -20,7 +20,7 @@ import {
   renderCommentsModal,
   renderStoryModal,
   renderLightboxModal,
-} from './views-market-club.js?v=12';
+} from './views-market-club.js?v=13';
 import {
   renderChatsView,
   renderProfileView,
@@ -36,7 +36,7 @@ import {
   renderCallModal,
   renderSettingsModal,
   renderSearchDrawer,
-} from './views-chats-profile.js?v=12';
+} from './views-chats-profile.js?v=13';
 
 const state = {
   tab: 'market', // 'market' | 'club' | 'chats' | 'profile'
@@ -148,6 +148,10 @@ let callRingTimer = null;
 let callPeerConn = null;
 let callLocalStream = null;
 let callRemoteStream = null;
+let callLocalCandidates = [];
+let callCandidateFlushTimer = null;
+let callPendingRemoteCandidates = [];
+const callAddedCandidateKeys = new Set();
 const dismissedCallIds = new Set();
 let searchDebounce = null;
 let peopleDebounce = null;
@@ -341,7 +345,7 @@ function syncComposerActionButton(inputEl) {
 }
 
 function closeAllModals() {
-  if (state.activeCall) return;
+  if (state.activeCall && !state.activeCall.minimized) return;
   const hadListing = Boolean(state.listingModal);
   clearModalState();
   renderModals();
@@ -521,7 +525,7 @@ function getRtcErrorMessage(err) {
   return err?.message || 'Не удалось подключить звонок';
 }
 
-function waitForIceComplete(pc, timeoutMs = 1500) {
+function waitForIceComplete(pc, timeoutMs = 3200) {
   if (pc.iceGatheringState === 'complete') return Promise.resolve();
   return new Promise((resolve) => {
     const timer = setTimeout(done, timeoutMs);
@@ -537,6 +541,17 @@ function waitForIceComplete(pc, timeoutMs = 1500) {
   });
 }
 
+function primeCallAudioElement() {
+  const audioEl = document.getElementById('call-remote-audio');
+  if (!audioEl) return;
+  try {
+    audioEl.muted = false;
+    audioEl.volume = state.activeCall?.speaker === false ? 0.65 : 1.0;
+    const p = audioEl.play?.();
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch {}
+}
+
 function cleanupCall(closeModal = true) {
   clearInterval(callPollTimer);
   callPollTimer = null;
@@ -544,6 +559,11 @@ function cleanupCall(closeModal = true) {
   callDurationTimer = null;
   clearInterval(callRingTimer);
   callRingTimer = null;
+  clearTimeout(callCandidateFlushTimer);
+  callCandidateFlushTimer = null;
+  callLocalCandidates = [];
+  callPendingRemoteCandidates = [];
+  callAddedCandidateKeys.clear();
   try { callPeerConn?.close(); } catch {}
   callPeerConn = null;
   try { callLocalStream?.getTracks?.().forEach((tr) => tr.stop()); } catch {}
@@ -557,35 +577,117 @@ function cleanupCall(closeModal = true) {
   }
 }
 
+async function flushPendingRemoteCandidates(pc) {
+  if (!pc?.remoteDescription || !callPendingRemoteCandidates.length) return;
+  const list = callPendingRemoteCandidates.splice(0);
+  for (const cand of list) {
+    try {
+      await pc.addIceCandidate(new RTCIceCandidate(cand));
+    } catch {}
+  }
+}
+
+function ingestRemoteCandidates(pc, candidates = []) {
+  if (!pc || !Array.isArray(candidates)) return;
+  for (const c of candidates) {
+    if (!c || !c.candidate) continue;
+    const key = `${c.sdpMid || ''}|${c.sdpMLineIndex ?? ''}|${c.candidate}`;
+    if (callAddedCandidateKeys.has(key)) continue;
+    callAddedCandidateKeys.add(key);
+    if (pc.remoteDescription) {
+      pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+    } else {
+      callPendingRemoteCandidates.push(c);
+    }
+  }
+}
+
+function scheduleCandidateSync() {
+  if (!state.activeCall?.id) return;
+  clearTimeout(callCandidateFlushTimer);
+  callCandidateFlushTimer = setTimeout(async () => {
+    const callId = state.activeCall?.id;
+    const dir = state.activeCall?.direction;
+    if (!callId || !dir || !callLocalCandidates.length) return;
+    try {
+      const row = await api.fetchCall(callId);
+      const room = api.safeParseCallRoom(row?.room) || {};
+      const field = dir === 'out' ? 'oc' : 'ac';
+      const existing = Array.isArray(room[field]) ? room[field] : [];
+      if (callLocalCandidates.length > existing.length) {
+        room[field] = callLocalCandidates.slice(0, 35);
+        await api.patchCallRoom(callId, room);
+      }
+    } catch {}
+  }, 450);
+}
+
+function attachRemoteAudioStream(stream) {
+  const audioEl = document.getElementById('call-remote-audio');
+  if (!audioEl || !stream) return;
+  audioEl.srcObject = stream;
+  audioEl.muted = false;
+  audioEl.volume = state.activeCall?.speaker === false ? 0.65 : 1.0;
+  const tryPlay = () => {
+    const p = audioEl.play?.();
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  };
+  tryPlay();
+  setTimeout(tryPlay, 220);
+}
+
 function createCallPeerConnection() {
+  callLocalCandidates = [];
+  callPendingRemoteCandidates = [];
+  callAddedCandidateKeys.clear();
   const pc = new RTCPeerConnection({
-    iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }],
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun2.l.google.com:19302' },
+      { urls: 'stun:stun3.l.google.com:19302' },
+      { urls: 'stun:global.stun.twilio.com:3478' },
+    ],
+    iceCandidatePoolSize: 6,
   });
   callRemoteStream = new MediaStream();
+  pc.onicecandidate = (ev) => {
+    if (ev.candidate) {
+      callLocalCandidates.push(ev.candidate.toJSON ? ev.candidate.toJSON() : {
+        candidate: ev.candidate.candidate,
+        sdpMid: ev.candidate.sdpMid,
+        sdpMLineIndex: ev.candidate.sdpMLineIndex,
+      });
+      scheduleCandidateSync();
+    }
+  };
   pc.ontrack = (ev) => {
     const stream = ev.streams?.[0];
-    const audioEl = document.getElementById('call-remote-audio');
     if (stream) {
       callRemoteStream = stream;
-      if (audioEl) {
-        audioEl.srcObject = stream;
-        audioEl.play?.().catch(() => {});
-      }
+      attachRemoteAudioStream(stream);
     } else if (ev.track) {
       callRemoteStream.addTrack(ev.track);
-      if (audioEl) {
-        audioEl.srcObject = callRemoteStream;
-        audioEl.play?.().catch(() => {});
+      attachRemoteAudioStream(callRemoteStream);
+    }
+    if (ev.track?.kind === 'audio') {
+      ev.track.onunmute = () => attachRemoteAudioStream(callRemoteStream);
+    }
+  };
+  const checkConnected = () => {
+    const iceOk = pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
+    const connOk = pc.connectionState === 'connected';
+    if ((iceOk || connOk) && state.activeCall && state.activeCall.status !== 'active') {
+      markCallConnected();
+    } else if (pc.connectionState === 'failed' || pc.iceConnectionState === 'failed') {
+      if (state.activeCall) {
+        showToast('Не удалось установить P2P-соединение (возможен жёсткий NAT или VPN)');
+        endActiveCall('ended');
       }
     }
   };
-  pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'connected' && state.activeCall && state.activeCall.status !== 'active') {
-      markCallConnected();
-    } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-      if (state.activeCall) endActiveCall('ended');
-    }
-  };
+  pc.oniceconnectionstatechange = checkConnected;
+  pc.onconnectionstatechange = checkConnected;
   return pc;
 }
 
@@ -603,7 +705,7 @@ function markCallConnected() {
     const lbl = document.getElementById('call-status-label');
     if (lbl) {
       const s = state.activeCall.seconds;
-      lbl.textContent = `Идёт разговор · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      lbl.textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
     }
   }, 1000);
 }
@@ -621,17 +723,21 @@ function startActiveCallPolling(callId) {
         cleanupCall(true);
         return;
       }
+      const room = api.safeParseCallRoom(row.room);
       if (state.activeCall.direction === 'out' && row.status === 'answered' && state.activeCall.status === 'ringing') {
-        const room = api.safeParseCallRoom(row.room);
         if (room?.a && callPeerConn) {
           state.activeCall.status = 'connecting';
           renderModals();
           await callPeerConn.setRemoteDescription(new RTCSessionDescription(room.a));
-          markCallConnected();
+          await flushPendingRemoteCandidates(callPeerConn);
         }
       }
+      if (callPeerConn && room) {
+        const remoteList = state.activeCall.direction === 'out' ? room.ac : room.oc;
+        ingestRemoteCandidates(callPeerConn, remoteList);
+      }
     } catch {}
-  }, 1400);
+  }, 950);
 }
 
 async function startAudioCall(peerId) {
@@ -648,31 +754,46 @@ async function startAudioCall(peerId) {
     showToast(getRtcErrorMessage(null));
     return;
   }
+  primeCallAudioElement();
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false,
+    });
     callLocalStream = stream;
     const peer = state.profiles[peerId] || await api.fetchProfile(peerId);
     state.profiles[peer.id] = peer;
 
-    const chatItem = state.chatItems.find((x) => x.peer?.id === peerId);
     const pc = createCallPeerConnection();
     callPeerConn = pc;
     stream.getTracks().forEach((tr) => pc.addTrack(tr, stream));
 
     const offer = await pc.createOffer({ offerToReceiveAudio: true });
     await pc.setLocalDescription(offer);
-    await waitForIceComplete(pc);
+    await waitForIceComplete(pc, 3200);
 
+    const chatItem = state.chatItems.find((x) => x.peer?.id === peerId);
     const created = await api.createCall({
       chatId: chatItem?.chat?.id || null,
       callerId: state.user.id,
       calleeId: peerId,
       offerSdp: pc.localDescription,
+      candidates: callLocalCandidates.slice(0, 35),
     });
     if (!created) throw new Error('Не удалось создать звонок');
 
     dismissedCallIds.add(created.id);
-    state.activeCall = { id: created.id, direction: 'out', status: 'ringing', peer, muted: false, seconds: 0 };
+    state.activeCall = {
+      id: created.id,
+      direction: 'out',
+      status: 'ringing',
+      peer,
+      muted: false,
+      speaker: true,
+      minimized: false,
+      seconds: 0,
+    };
+    triggerHaptic('medium');
     renderModals();
     clearInterval(callRingTimer);
     callRingTimer = setInterval(() => playTone('ring'), 3200);
@@ -691,10 +812,14 @@ async function acceptIncomingCall() {
     await endActiveCall('declined');
     return;
   }
+  primeCallAudioElement();
   try {
     clearInterval(callRingTimer);
     callRingTimer = null;
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false,
+    });
     callLocalStream = stream;
     c.status = 'connecting';
     renderModals();
@@ -708,12 +833,22 @@ async function acceptIncomingCall() {
     stream.getTracks().forEach((tr) => pc.addTrack(tr, stream));
 
     await pc.setRemoteDescription(new RTCSessionDescription(room.o));
+    ingestRemoteCandidates(pc, room.oc);
+    await flushPendingRemoteCandidates(pc);
+
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-    await waitForIceComplete(pc);
+    await waitForIceComplete(pc, 3200);
 
-    await api.answerCall(c.id, { o: room.o, a: pc.localDescription });
-    markCallConnected();
+    await api.answerCall(c.id, {
+      ...room,
+      a: pc.localDescription,
+      ac: callLocalCandidates.slice(0, 35),
+    });
+    triggerHaptic('medium');
+    if (pc.iceConnectionState === 'connected' || pc.connectionState === 'connected') {
+      markCallConnected();
+    }
   } catch (err) {
     showToast(getRtcErrorMessage(err));
     await endActiveCall('ended');
@@ -734,6 +869,39 @@ function toggleCallMute() {
   const nextMuted = !state.activeCall.muted;
   state.activeCall.muted = nextMuted;
   callLocalStream.getAudioTracks().forEach((tr) => { tr.enabled = !nextMuted; });
+  triggerHaptic('light');
+  renderModals();
+}
+
+async function toggleCallSpeaker() {
+  if (!state.activeCall) return;
+  const nextSpeaker = state.activeCall.speaker === false;
+  state.activeCall.speaker = nextSpeaker;
+  const audioEl = document.getElementById('call-remote-audio');
+  if (audioEl) {
+    audioEl.volume = nextSpeaker ? 1.0 : 0.6;
+    if (typeof audioEl.setSinkId === 'function' && navigator.mediaDevices?.enumerateDevices) {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const outputs = devices.filter((d) => d.kind === 'audiooutput');
+        if (outputs.length > 1) {
+          const preferred = nextSpeaker
+            ? outputs.find((d) => /speaker|динамик|default/i.test(d.label)) || outputs[0]
+            : outputs.find((d) => /earpiece|head|bluetooth|communications/i.test(d.label)) || outputs[outputs.length - 1];
+          if (preferred?.deviceId) await audioEl.setSinkId(preferred.deviceId);
+        }
+      } catch {}
+    }
+  }
+  triggerHaptic('light');
+  showToast(nextSpeaker ? 'Динамик (громкая связь)' : 'Тихий режим динамика');
+  renderModals();
+}
+
+function toggleCallMinimize() {
+  if (!state.activeCall) return;
+  state.activeCall.minimized = !state.activeCall.minimized;
+  triggerHaptic('light');
   renderModals();
 }
 
@@ -748,7 +916,7 @@ function setupIncomingCallPolling() {
       dismissedCallIds.add(call.id);
       const caller = state.profiles[call.caller_id] || await api.fetchProfile(call.caller_id).catch(() => ({ id: call.caller_id, username: 'user' }));
       state.profiles[caller.id] = caller;
-      state.activeCall = { id: call.id, direction: 'in', status: 'ringing', peer: caller, muted: false, seconds: 0 };
+      state.activeCall = { id: call.id, direction: 'in', status: 'ringing', peer: caller, muted: false, speaker: true, minimized: false, seconds: 0 };
       renderModals();
       playTone('ring');
       clearInterval(callRingTimer);
@@ -784,7 +952,7 @@ function mountShell() {
     </div>
     <div id="modal-root"></div>
     <div class="toast-wrap" id="toast-root"></div>
-    <audio id="call-remote-audio" autoplay playsinline style="display:none;"></audio>
+    <audio id="call-remote-audio" autoplay playsinline style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;"></audio>
   `;
   renderChrome();
   renderView();
@@ -799,6 +967,8 @@ function renderChrome() {
   const eff = effectiveTheme();
   const isMyProfileActive = state.tab === 'profile' && (!state.profileView?.fromOther);
   const myRevStat = state.myProfile ? state.sellerReviewStats?.[String(state.myProfile.id).toLowerCase()] : null;
+  const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || '');
+  const shortcutLabel = isMac ? '⌘K' : 'Ctrl+K';
 
   const sidebar = document.getElementById('sidebar-root');
   if (sidebar) {
@@ -825,7 +995,7 @@ function renderChrome() {
           ${icons.chat}<span>Чаты</span>${unreadBadge}
         </button>
         <button type="button" class="nav-item ${state.searchDrawerOpen ? 'active' : ''}" data-open-search-drawer="1">
-          ${icons.search}<span>Поиск</span><span class="kbd-hint">⌘K</span>
+          ${icons.search}<span>Поиск</span><span class="kbd-hint">${shortcutLabel}</span>
         </button>
       </nav>
 
@@ -853,10 +1023,7 @@ function renderChrome() {
                        <span style="font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(state.myProfile.display_name || state.myProfile.username)}</span>
                        ${state.myProfile.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
                      </div>
-                     <div style="display:flex;align-items:center;gap:5px;margin-top:2px;">
-                       <span style="font-size:11.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">@${escapeHtml(state.myProfile.username)}</span>
-                       ${renderTrustPill(state.myProfile, myRevStat)}
-                     </div>
+                     <div style="font-size:11.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;">@${escapeHtml(state.myProfile.username)}</div>
                    </div>
                  </button>
                  <button type="button" class="side-profile-gear" data-open-settings="1" title="Настройки">${icons.settings}</button>
@@ -921,6 +1088,7 @@ function renderChrome() {
            ${renderAvatar(state.myProfile, 28)}
            <span class="topbar-profile-name">${escapeHtml(state.myProfile.display_name || state.myProfile.username)}</span>
            ${state.myProfile.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
+           ${renderTrustPill(state.myProfile, myRevStat)}
          </button>`
       : `<button type="button" class="btn btn-primary btn-sm" style="height:36px;border-radius:999px;" data-open-auth="login">Войти</button>`;
     const existingInput = topbar.querySelector('[data-global-search="1"]');
@@ -938,7 +1106,7 @@ function renderChrome() {
             <button type="button" class="search-clear" data-clear-search="1" style="display:${state.searchQuery ? 'inline-flex' : 'none'};">×</button>
           </div>
           <button type="button" class="icon-btn notif-btn" id="topbar-notif-btn" data-open-notifications="1" title="Уведомления" style="display:${state.user ? 'inline-flex' : 'none'};">${icons.bell}${notifDot}</button>
-          <button type="button" class="icon-btn" data-open-search-drawer="1" title="Умный поиск (⌘K)">${icons.users}</button>
+          <button type="button" class="icon-btn" data-open-search-drawer="1" title="Умный поиск (${shortcutLabel})">${icons.users}</button>
           <button type="button" class="icon-btn" data-open-settings="1" title="Настройки">${icons.settings}</button>
           <button type="button" class="icon-btn" id="topbar-theme-btn" data-set-theme="${eff === 'dark' ? 'light' : 'dark'}" title="Переключить тему">
             ${eff === 'dark' ? icons.sun : icons.moon}
@@ -1665,6 +1833,24 @@ function bindEvents() {
 
     if (t.closest('[data-mute-call]')) {
       toggleCallMute();
+      return;
+    }
+
+    if (t.closest('[data-speaker-call]')) {
+      await toggleCallSpeaker();
+      return;
+    }
+
+    if (t.closest('[data-minimize-call]')) {
+      toggleCallMinimize();
+      return;
+    }
+
+    if (t.closest('[data-open-call-chat]') && state.activeCall?.peer?.id) {
+      const peerId = state.activeCall.peer.id;
+      state.activeCall.minimized = true;
+      await startChatWithUser(peerId, null);
+      renderModals();
       return;
     }
 

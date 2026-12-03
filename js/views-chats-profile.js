@@ -11,7 +11,7 @@ import {
   relativeTime,
   isOnlineRecently,
   MessagePayload,
-} from './config.js?v=12';
+} from './config.js?v=13';
 import {
   LS_MARK_SVG,
   icons,
@@ -20,7 +20,7 @@ import {
   renderListingCard,
   renderPostCard,
   renderMessageBubble,
-} from './ui-components.js?v=12';
+} from './ui-components.js?v=13';
 
 export function renderChatsView(state) {
   if (!state.user) {
@@ -1069,30 +1069,87 @@ export function renderCallModal(state) {
   if (!c) return '';
   const peer = c.peer || { username: 'пользователь' };
   const s = Number(c.seconds || 0);
-  const timerStr = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const timerStr = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   let statusText = 'Соединение…';
   if (c.status === 'ringing') statusText = c.direction === 'in' ? 'Входящий аудиозвонок…' : 'Вызов…';
-  else if (c.status === 'connecting') statusText = 'Подключение…';
-  else if (c.status === 'active') statusText = `Идёт разговор · ${timerStr}`;
+  else if (c.status === 'connecting') statusText = 'Подключение аудио…';
+  else if (c.status === 'active') statusText = timerStr;
+
+  if (c.minimized) {
+    return `
+      <div class="call-mini-bar">
+        <span class="call-secure-dot ${c.status === 'active' ? '' : 'connecting'}"></span>
+        <button type="button" style="text-align:left;min-width:0;flex:1;" data-minimize-call="1">
+          <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(peer.display_name || peer.username)}</div>
+          <div id="call-status-label" style="font-size:11.5px;color:rgba(255,255,255,0.7);font-variant-numeric:tabular-nums;">${escapeHtml(statusText)}</div>
+        </button>
+        <button type="button" class="icon-btn" style="width:30px;height:30px;background:rgba(255,255,255,0.12);border:0;color:#fff;" data-mute-call="1" title="Микрофон">${c.muted ? icons.micOff : icons.mic}</button>
+        <button type="button" class="icon-btn" style="width:30px;height:30px;background:#EF4444;border:0;color:#fff;" data-end-call="1" title="Завершить">${icons.phoneOff}</button>
+      </div>
+    `;
+  }
+
+  const isSpeaker = c.speaker !== false;
 
   return `
     <div class="modal-backdrop">
       <div class="modal-card call-card">
-        <div class="${c.status === 'ringing' || c.status === 'connecting' ? 'call-avatar-ring' : ''}">
-          ${renderAvatar(peer, 78)}
+        <div class="call-card-top">
+          <span class="call-secure-pill">
+            <span class="call-secure-dot ${c.status === 'active' ? '' : 'connecting'}"></span>
+            ${c.status === 'active' ? 'На связи · WebRTC' : 'Аудиозвонок'}
+          </span>
+          ${
+            c.status !== 'ringing' || c.direction === 'out'
+              ? `<button type="button" class="call-min-btn" data-minimize-call="1" title="Свернуть окно звонка">${icons.minimize}</button>`
+              : '<span></span>'
+          }
         </div>
+
+        <div class="${c.status === 'ringing' || c.status === 'connecting' ? 'call-avatar-ring' : ''}" style="margin-top:4px;">
+          ${renderAvatar(peer, 86)}
+        </div>
+
         <div>
-          <div style="font-size:18px;font-weight:700;">${escapeHtml(peer.display_name || peer.username)}</div>
-          <div style="font-size:13px;color:var(--text-3);margin-top:2px;">@${escapeHtml(peer.username)}</div>
-          <div id="call-status-label" style="font-size:14px;color:var(--text-2);margin-top:10px;font-variant-numeric:tabular-nums;">${escapeHtml(statusText)}</div>
+          <div style="font-size:20px;font-weight:700;letter-spacing:-0.02em;">${escapeHtml(peer.display_name || peer.username)}</div>
+          <div style="font-size:13px;color:rgba(244,244,246,0.58);margin-top:2px;">@${escapeHtml(peer.username)}</div>
+          <div id="call-status-label" style="font-size:15px;font-weight:600;color:${c.status === 'active' ? '#4ADE80' : 'rgba(244,244,246,0.85)'};margin-top:10px;font-variant-numeric:tabular-nums;">
+            ${escapeHtml(statusText)}
+          </div>
+          ${
+            c.status === 'active'
+              ? `<div class="call-live-wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>`
+              : ''
+          }
         </div>
+
         <div class="call-controls">
           ${
             c.direction === 'in' && c.status === 'ringing'
-              ? `<button type="button" class="call-circle-btn decline" data-decline-call="1" title="Отклонить">${icons.phoneOff}</button>
-                 <button type="button" class="call-circle-btn accept" data-accept-call="1" title="Ответить">${icons.phone}</button>`
-              : `<button type="button" class="call-circle-btn mute ${c.muted ? 'active' : ''}" data-mute-call="1" title="Микрофон">${c.muted ? icons.micOff : icons.mic}</button>
-                 <button type="button" class="call-circle-btn decline" data-end-call="1" title="Завершить">${icons.phoneOff}</button>`
+              ? `<div class="call-action-item">
+                   <button type="button" class="call-circle-btn decline" data-decline-call="1" title="Отклонить">${icons.phoneOff}</button>
+                   <span class="call-action-label">Отклонить</span>
+                 </div>
+                 <div class="call-action-item">
+                   <button type="button" class="call-circle-btn accept" data-accept-call="1" title="Ответить">${icons.phone}</button>
+                   <span class="call-action-label">Ответить</span>
+                 </div>`
+              : `<div class="call-action-item">
+                   <button type="button" class="call-circle-btn mute ${c.muted ? 'active' : ''}" data-mute-call="1" title="Микрофон">${c.muted ? icons.micOff : icons.mic}</button>
+                   <span class="call-action-label">${c.muted ? 'Микр. выкл' : 'Микрофон'}</span>
+                 </div>
+                 <div class="call-action-item">
+                   <button type="button" class="call-circle-btn mute ${isSpeaker ? 'active' : ''}" data-speaker-call="1" title="Громкая связь">${isSpeaker ? icons.volume : icons.volumeOff}</button>
+                   <span class="call-action-label">${isSpeaker ? 'Динамик' : 'Тише'}</span>
+                 </div>
+                 <div class="call-action-item">
+                   <button type="button" class="call-circle-btn mute" data-open-call-chat="1" title="Открыть чат">${icons.chat}</button>
+                   <span class="call-action-label">В чат</span>
+                 </div>
+                 <div class="call-action-item">
+                   <button type="button" class="call-circle-btn decline" data-end-call="1" title="Завершить">${icons.phoneOff}</button>
+                   <span class="call-action-label">Сбросить</span>
+                 </div>`
           }
         </div>
       </div>

@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY, generateUuid, parseListingSpecs } from './config.js?v=12';
+import { SUPABASE_URL, SUPABASE_KEY, generateUuid, parseListingSpecs } from './config.js?v=13';
 
 const SESSION_STORAGE_KEY = 'lotsell.sb.session.v1';
 
@@ -1199,7 +1199,7 @@ export const api = {
     }
   },
 
-  async createCall({ chatId = null, callerId, calleeId, offerSdp }) {
+  async createCall({ chatId = null, callerId, calleeId, offerSdp, candidates = [] }) {
     const { data } = await rest('calls?select=*', {
       method: 'POST',
       headers: { Prefer: 'return=representation' },
@@ -1207,11 +1207,19 @@ export const api = {
         chat_id: chatId || null,
         caller_id: callerId,
         callee_id: calleeId,
-        room: JSON.stringify({ o: offerSdp }),
+        room: JSON.stringify({ o: offerSdp, oc: candidates }),
         status: 'ringing',
       },
     });
     return data?.[0] || null;
+  },
+
+  async patchCallRoom(callId, roomObj) {
+    const p = new URLSearchParams({ id: `eq.${callId}` });
+    await rest(`calls?${p}`, {
+      method: 'PATCH',
+      body: { room: JSON.stringify(roomObj) },
+    }).catch(() => {});
   },
 
   async fetchCall(callId) {
