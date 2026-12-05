@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY, generateUuid, parseListingSpecs } from './config.js?v=15';
+import { SUPABASE_URL, SUPABASE_KEY, generateUuid, parseListingSpecs } from './config.js?v=16';
 
 const SESSION_STORAGE_KEY = 'lotsell.sb.session.v1';
 

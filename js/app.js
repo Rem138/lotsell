@@ -12,9 +12,9 @@ import {
   compressImageFile,
   formatRuPhone,
   verifyAutoIdentifiers,
-} from './config.js?v=15';
-import { api } from './api.js?v=15';
-import { LS_MARK_SVG, icons, renderAvatar, renderTrustPill, renderMessageBubble } from './ui-components.js?v=15';
+} from './config.js?v=16';
+import { api } from './api.js?v=16';
+import { LS_MARK_SVG, icons, renderAvatar, renderTrustPill, renderMessageBubble } from './ui-components.js?v=16';
 import {
   renderMarketView,
   renderClubView,
@@ -22,7 +22,7 @@ import {
   renderCommentsModal,
   renderStoryModal,
   renderLightboxModal,
-} from './views-market-club.js?v=15';
+} from './views-market-club.js?v=16';
 import {
   renderChatsView,
   renderProfileView,
@@ -38,7 +38,7 @@ import {
   renderCallModal,
   renderSettingsModal,
   renderSearchDrawer,
-} from './views-chats-profile.js?v=15';
+} from './views-chats-profile.js?v=16';
 
 const state = {
   tab: 'market', // 'market' | 'club' | 'chats' | 'profile'
@@ -2531,6 +2531,16 @@ function bindEvents() {
       return;
     }
 
+    const copyVinLink = t.closest('[data-copy-vin-link]');
+    if (copyVinLink) {
+      const vinTxt = copyVinLink.getAttribute('data-copy-vin-link') || '';
+      if (vinTxt && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(vinTxt).then(() => showToast('VIN скопирован — вставьте его на открывшейся странице')).catch(() => {});
+      }
+      triggerHaptic('light');
+      return;
+    }
+
     const copyTextBtn = t.closest('[data-copy-text]');
     if (copyTextBtn) {
       const txt = copyTextBtn.getAttribute('data-copy-text') || '';
@@ -3013,19 +3023,30 @@ function bindEvents() {
         const inp = document.querySelector('[data-people-search="1"]');
         if (inp) { inp.focus(); const len = inp.value.length; inp.setSelectionRange(len, len); }
       }, 220);
-    } else if (t.name === 'spec_vin' || t.name === 'spec_plate') {
+    } else if (t.name === 'spec_vin' || t.name === 'spec_plate' || t.name === 'spec_year') {
       const form = t.closest('form');
       const hint = document.getElementById('auto-verify-live-hint');
       if (form && hint) {
         const vinVal = form.querySelector('[name="spec_vin"]')?.value || '';
         const plateVal = form.querySelector('[name="spec_plate"]')?.value || '';
-        const av = verifyAutoIdentifiers({ vin: vinVal, plate: plateVal });
+        const brandVal = form.querySelector('[name="spec_brand"]')?.value || '';
+        const yearVal = form.querySelector('[name="spec_year"]')?.value || '';
+        const av = verifyAutoIdentifiers({ vin: vinVal, plate: plateVal, brand: brandVal, year: yearVal });
         const pills = [];
         if (!av.plate.empty) {
           pills.push(`<span class="vin-status-pill ${av.plate.ok ? 'ok' : 'bad'}">${escapeHtml(av.plate.message)}</span>`);
         }
         if (!av.vin.empty) {
           pills.push(`<span class="vin-status-pill ${av.vin.ok ? 'ok' : 'bad'}">${escapeHtml(av.vin.message)}</span>`);
+        }
+        if (av.vinDecoded) {
+          const dec = av.vinDecoded;
+          const info = [dec.brandLabel ? `Марка: ${dec.brandLabel}` : '', dec.modelYear ? `год ~${dec.modelYear}` : ''].filter(Boolean).join(' · ');
+          const mismatch = dec.brandMatch === false || dec.yearMatch === false;
+          const match = !mismatch && (dec.brandMatch === true || dec.yearMatch === true);
+          if (info) {
+            pills.push(`<span class="vin-status-pill ${mismatch ? 'bad' : match ? 'ok' : ''}">${mismatch ? '⚠️ Расхождение' : match ? '✓ Совпадает' : 'ℹ︎'} · ${escapeHtml(info)}</span>`);
+          }
         }
         hint.innerHTML = pills.join(' ');
       }

@@ -13,7 +13,7 @@ import {
   relativeTime,
   formatLastSeen,
   MessagePayload,
-} from './config.js?v=15';
+} from './config.js?v=16';
 import {
   LS_MARK_SVG,
   icons,
@@ -22,7 +22,7 @@ import {
   renderListingCard,
   renderPostCard,
   renderMessageBubble,
-} from './ui-components.js?v=15';
+} from './ui-components.js?v=16';
 
 export function renderChatsView(state) {
   if (!state.user) {

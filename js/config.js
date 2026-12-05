@@ -129,10 +129,150 @@ export function validateRuPlate(rawPlate) {
   };
 }
 
-export function verifyAutoIdentifiers({ vin = '', plate = '' } = {}) {
+const VIN_WMI_BRANDS = {
+  XTA: ['LADA (ВАЗ)'],
+  XTT: ['УАЗ'],
+  X96: ['ГАЗ'],
+  X4X: ['BMW'],
+  X7L: ['Renault'],
+  XW8: ['Volkswagen', 'Skoda'],
+  XW7: ['Toyota'],
+  Z94: ['Hyundai', 'Kia'],
+  Z8N: ['Nissan'],
+  Z8T: ['Peugeot', 'Citroen', 'Mitsubishi'],
+  Z6F: ['Ford'],
+  XWE: ['Kia'],
+  WBA: ['BMW'],
+  WBS: ['BMW'],
+  WBY: ['BMW'],
+  WMW: ['MINI'],
+  WDB: ['Mercedes-Benz'],
+  WDD: ['Mercedes-Benz'],
+  WDC: ['Mercedes-Benz'],
+  WDF: ['Mercedes-Benz'],
+  W1K: ['Mercedes-Benz'],
+  W1N: ['Mercedes-Benz'],
+  WVW: ['Volkswagen'],
+  WV1: ['Volkswagen'],
+  WV2: ['Volkswagen'],
+  WAU: ['Audi'],
+  WA1: ['Audi'],
+  TMB: ['Skoda'],
+  WP0: ['Porsche'],
+  WP1: ['Porsche'],
+  W0L: ['Opel'],
+  WF0: ['Ford'],
+  VF1: ['Renault'],
+  VF3: ['Peugeot'],
+  VF7: ['Citroen'],
+  KMH: ['Hyundai'],
+  KNA: ['Kia'],
+  KNC: ['Kia'],
+  KND: ['Kia'],
+  U5Y: ['Kia'],
+  JTD: ['Toyota'],
+  JTE: ['Toyota'],
+  JTM: ['Toyota'],
+  JTN: ['Toyota'],
+  SB1: ['Toyota'],
+  NMT: ['Toyota'],
+  JTH: ['Lexus'],
+  JTJ: ['Lexus'],
+  JN1: ['Nissan'],
+  SJN: ['Nissan'],
+  JNK: ['Infiniti'],
+  JMZ: ['Mazda'],
+  JM1: ['Mazda'],
+  JHM: ['Honda'],
+  SHH: ['Honda'],
+  JMB: ['Mitsubishi'],
+  JF1: ['Subaru'],
+  JF2: ['Subaru'],
+  JS1: ['Suzuki'],
+  JS2: ['Suzuki'],
+  YV1: ['Volvo'],
+  SAL: ['Land Rover'],
+  SAJ: ['Jaguar'],
+  LVV: ['Chery', 'Exeed', 'Omoda', 'Jetour'],
+  L6T: ['Geely', 'Zeekr'],
+  Y4K: ['Geely'],
+  LGW: ['Haval', 'Tank'],
+  LS4: ['Changan'],
+  LS5: ['Changan'],
+  LZW: ['LiXiang'],
+  '5YJ': ['Tesla'],
+  '7SA': ['Tesla'],
+  '1FA': ['Ford'],
+  '1FT': ['Ford'],
+  '1G1': ['Chevrolet'],
+  KL1: ['Chevrolet'],
+  '1C4': ['Jeep'],
+};
+
+const VIN_YEAR_SEQ = 'ABCDEFGHJKLMNPRSTVWXY123456789';
+
+function normBrandToken(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[^a-zа-я0-9]/g, '');
+}
+
+export function decodeVinInfo(rawVin, declaredBrand = '', declaredYear = '') {
+  const clean = String(rawVin || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (clean.length !== 17 || /[IOQ]/.test(clean)) {
+    return null;
+  }
+  const wmi = clean.slice(0, 3);
+  const candidates = VIN_WMI_BRANDS[wmi] || null;
+
+  const yChar = clean[9];
+  const yIdx = VIN_YEAR_SEQ.indexOf(yChar);
+  let modelYear = null;
+  if (yIdx !== -1) {
+    const yModern = 2010 + yIdx;
+    const yClassic = 1980 + yIdx;
+    const maxPlausible = new Date().getFullYear() + 1;
+    const declY = Number(String(declaredYear || '').replace(/\D/g, ''));
+    if (declY >= 1980 && declY <= maxPlausible) {
+      modelYear = Math.abs(yModern - declY) <= Math.abs(yClassic - declY) && yModern <= maxPlausible ? yModern : yClassic;
+    } else {
+      modelYear = yModern <= maxPlausible ? yModern : yClassic;
+    }
+  }
+
+  let brandMatch = null;
+  const declBrandNorm = normBrandToken(declaredBrand);
+  if (candidates && declBrandNorm && declBrandNorm !== normBrandToken('Другая марка')) {
+    brandMatch = candidates.some((c) => {
+      const cn = normBrandToken(c);
+      return cn === declBrandNorm || cn.includes(declBrandNorm) || declBrandNorm.includes(cn);
+    });
+  }
+
+  let yearMatch = null;
+  const declYearNum = Number(String(declaredYear || '').replace(/\D/g, ''));
+  if (modelYear && declYearNum >= 1980 && declYearNum <= 2035) {
+    yearMatch = Math.abs(modelYear - declYearNum) <= 1;
+  }
+
   return {
-    vin: validateVin(vin),
+    wmi,
+    brands: candidates,
+    brandLabel: candidates ? candidates.join(' / ') : '',
+    modelYear,
+    brandMatch,
+    yearMatch,
+  };
+}
+
+export function verifyAutoIdentifiers({ vin = '', plate = '', brand = '', year = '' } = {}) {
+  const vinRes = validateVin(vin);
+  const vinDecoded = vinRes.ok ? decodeVinInfo(vinRes.normalized, brand, year) : null;
+  return {
+    vin: vinRes,
     plate: validateRuPlate(plate),
+    vinDecoded,
   };
 }
 

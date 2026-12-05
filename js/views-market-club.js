@@ -10,14 +10,14 @@ import {
   getGroupsForCategory,
   getSubcatsForGroup,
   parseListingSpecs,
-} from './config.js?v=15';
+} from './config.js?v=16';
 import {
   icons,
   renderAvatar,
   renderTrustPill,
   renderListingCard,
   renderPostCard,
-} from './ui-components.js?v=15';
+} from './ui-components.js?v=16';
 
 export function renderShowcaseHero(state) {
   if (state.user || state.heroDismissed) return '';
@@ -475,7 +475,23 @@ export function renderListingModal(state) {
               ${
                 (listing.category === 'Авто' || listing.category === 'Мото') && (parsed.rawMap?.vin || parsed.rawMap?.plate)
                   ? (() => {
-                      const check = verifyAutoIdentifiers({ vin: parsed.rawMap?.vin, plate: parsed.rawMap?.plate });
+                      const check = verifyAutoIdentifiers({
+                        vin: parsed.rawMap?.vin,
+                        plate: parsed.rawMap?.plate,
+                        brand: parsed.rawMap?.brand,
+                        year: parsed.rawMap?.year,
+                      });
+                      const dec = check.vinDecoded;
+                      const matchText = dec
+                        ? [
+                            dec.brandLabel ? `Марка: ${dec.brandLabel}` : '',
+                            dec.modelYear ? `модельный год ~${dec.modelYear}` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : '';
+                      const hasMismatch = dec && (dec.brandMatch === false || dec.yearMatch === false);
+                      const hasMatch = dec && !hasMismatch && (dec.brandMatch === true || dec.yearMatch === true);
                       return `
                         <div class="auto-verify-card">
                           <div style="font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px;">
@@ -494,12 +510,27 @@ export function renderListingModal(state) {
                                    </button>`
                                 : ''
                             }
+                            ${
+                              matchText
+                                ? `<span class="vin-status-pill ${hasMismatch ? 'bad' : hasMatch ? 'ok' : ''}">
+                                     ${hasMismatch ? '⚠️ Расхождение с объявлением' : hasMatch ? '✓ Совпадает с объявлением' : 'ℹ︎ Расшифровка VIN'} · ${escapeHtml(matchText)}
+                                   </span>`
+                                : ''
+                            }
                           </div>
                           ${
                             !check.vin.empty
-                              ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--text-3);font-family:var(--font-mono);">
+                              ? `<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--text-3);font-family:var(--font-mono);">
                                    <span>VIN: ${escapeHtml(check.vin.normalized)}</span>
-                                   <button type="button" class="btn btn-secondary btn-sm" style="height:26px;padding:0 10px;font-size:11.5px;" data-copy-text="${escapeHtml(check.vin.normalized)}">Копировать</button>
+                                   <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                                     <button type="button" class="btn btn-secondary btn-sm" style="height:26px;padding:0 10px;font-size:11.5px;" data-copy-text="${escapeHtml(check.vin.normalized)}">Копировать</button>
+                                     ${
+                                       check.vin.ok
+                                         ? `<a class="btn btn-secondary btn-sm" style="height:26px;padding:0 10px;font-size:11.5px;" href="https://xn--90adear.xn--p1ai/check/auto" target="_blank" rel="noopener noreferrer" data-copy-vin-link="${escapeHtml(check.vin.normalized)}">Проверить в ГИБДД ↗</a>
+                                            <a class="btn btn-secondary btn-sm" style="height:26px;padding:0 10px;font-size:11.5px;" href="https://www.reestr-zalogov.ru/search/index" target="_blank" rel="noopener noreferrer" data-copy-vin-link="${escapeHtml(check.vin.normalized)}">Залоги ФНП ↗</a>`
+                                         : ''
+                                     }
+                                   </div>
                                  </div>`
                               : ''
                           }

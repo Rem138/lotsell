@@ -22,8 +22,8 @@
   <link rel="icon" type="image/svg+xml" href="/assets/logo-ls.svg" />
   <link rel="apple-touch-icon" href="/assets/icon-512.svg" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="stylesheet" href="/css/tokens.css?v=15" />
-  <link rel="stylesheet" href="/css/app.css?v=15" />
+  <link rel="stylesheet" href="/css/tokens.css?v=16" />
+  <link rel="stylesheet" href="/css/app.css?v=16" />
   <script>
     (function () {
       var saved = localStorage.getItem('lotsell.theme') || 'auto';
@@ -40,7 +40,7 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js?v=15"></script>
+  <script type="module" src="/js/app.js?v=16"></script>
   <script>
     if ('serviceWorker' in navigator) {
       var isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
@@ -56,7 +56,7 @@
           window.location.reload();
         });
         window.addEventListener('load', function () {
-          navigator.serviceWorker.register('/sw.js?v=15').then(function (reg) {
+          navigator.serviceWorker.register('/sw.js?v=16').then(function (reg) {
             reg.update().catch(function () {});
           }).catch(function () {});
         });

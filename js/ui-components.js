@@ -8,7 +8,7 @@ import {
   renderRichCaption,
   MessagePayload,
   parseListingSpecs,
-} from './config.js?v=15';
+} from './config.js?v=16';
 
 export const LS_MARK_SVG = `
 <svg class="brand-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
