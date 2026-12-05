@@ -1,21 +1,23 @@
 import {
   CATEGORIES,
+  RUSSIAN_CITIES,
   escapeHtml,
   safeUrl,
   formatPrice,
   relativeTime,
-  isOnlineRecently,
+  formatLastSeen,
+  verifyAutoIdentifiers,
   getGroupsForCategory,
   getSubcatsForGroup,
   parseListingSpecs,
-} from './config.js?v=14';
+} from './config.js?v=15';
 import {
   icons,
   renderAvatar,
   renderTrustPill,
   renderListingCard,
   renderPostCard,
-} from './ui-components.js?v=14';
+} from './ui-components.js?v=15';
 
 export function renderShowcaseHero(state) {
   if (state.user || state.heroDismissed) return '';
@@ -142,10 +144,14 @@ export function renderMarketView(state) {
         : ''
     }
 
+    <datalist id="ru-cities-list">
+      ${RUSSIAN_CITIES.map((c) => `<option value="${escapeHtml(c)}"></option>`).join('')}
+    </datalist>
+
     ${
       state.marketFiltersOpen
         ? `<div class="filter-panel-card">
-             <input class="input" type="text" placeholder="Город" value="${escapeHtml(f.city)}" data-filter-city="1" />
+             <input class="input" type="text" list="ru-cities-list" placeholder="Город (Россия)" value="${escapeHtml(f.city)}" data-filter-city="1" />
              <input class="input" type="number" placeholder="Цена от, ₽" value="${escapeHtml(f.minPrice)}" data-filter-min="1" />
              <input class="input" type="number" placeholder="Цена до, ₽" value="${escapeHtml(f.maxPrice)}" data-filter-max="1" />
              <button type="button" class="chip ${f.verifiedOnly ? 'active' : ''}" style="height:36px;justify-content:center;" data-filter-verified="1">
@@ -467,6 +473,43 @@ export function renderListingModal(state) {
               </div>
 
               ${
+                (listing.category === 'Авто' || listing.category === 'Мото') && (parsed.rawMap?.vin || parsed.rawMap?.plate)
+                  ? (() => {
+                      const check = verifyAutoIdentifiers({ vin: parsed.rawMap?.vin, plate: parsed.rawMap?.plate });
+                      return `
+                        <div class="auto-verify-card">
+                          <div style="font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px;">
+                            ${icons.shield} Проверка по VIN и гос. номеру
+                          </div>
+                          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                            ${
+                              !check.plate.empty
+                                ? `<span class="ru-plate-badge ${check.plate.ok ? 'ok' : 'warn'}">${escapeHtml(check.plate.formatted || check.plate.normalized)}</span>`
+                                : ''
+                            }
+                            ${
+                              !check.vin.empty
+                                ? `<button type="button" class="vin-status-pill ${check.vin.ok ? 'ok' : 'warn'}" data-copy-text="${escapeHtml(check.vin.normalized)}" title="Нажмите, чтобы скопировать VIN">
+                                     ${check.vin.ok ? '✓' : '⚠️'} ${escapeHtml(check.vin.message)}
+                                   </button>`
+                                : ''
+                            }
+                          </div>
+                          ${
+                            !check.vin.empty
+                              ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--text-3);font-family:var(--font-mono);">
+                                   <span>VIN: ${escapeHtml(check.vin.normalized)}</span>
+                                   <button type="button" class="btn btn-secondary btn-sm" style="height:26px;padding:0 10px;font-size:11.5px;" data-copy-text="${escapeHtml(check.vin.normalized)}">Копировать</button>
+                                 </div>`
+                              : ''
+                          }
+                        </div>
+                      `;
+                    })()
+                  : ''
+              }
+
+              ${
                 parsed.specs.length
                   ? `<div class="specs-grid">
                        ${parsed.specs
@@ -486,6 +529,25 @@ export function renderListingModal(state) {
                 ${escapeHtml(listing.description || 'Описание не заполнено')}
               </div>
 
+              ${
+                parsed.phone
+                  ? (() => {
+                      const telHref = `tel:${parsed.phone.replace(/[^\d+]/g, '')}`;
+                      const showPhone = isOwner || Boolean(modal.phoneRevealed);
+                      return `
+                        <div class="phone-reveal-box">
+                          ${
+                            showPhone
+                              ? `<a href="${escapeHtml(telHref)}" class="btn btn-primary btn-sm" style="flex:1;">${icons.phone} ${escapeHtml(parsed.phone)}</a>
+                                 <button type="button" class="btn btn-secondary btn-sm" data-copy-text="${escapeHtml(parsed.phone)}">Копировать</button>`
+                              : `<button type="button" class="btn btn-secondary" style="width:100%;" data-reveal-phone="1">${icons.phone} Показать телефон продавца</button>`
+                          }
+                        </div>
+                      `;
+                    })()
+                  : ''
+              }
+
               <div style="display:flex;gap:14px;font-size:12.5px;color:var(--text-3);">
                 <span>👁 ${stats.views} просм.</span>
                 <span>♥ ${stats.favorites} в избр.</span>
@@ -494,18 +556,21 @@ export function renderListingModal(state) {
 
               ${
                 seller
-                  ? `<button type="button" class="attached-lot" style="margin:0;" data-open-profile="${escapeHtml(seller.id)}">
-                      ${renderAvatar(seller, 42)}
-                      <div style="min-width:0;flex:1;">
-                        <div style="display:flex;align-items:center;gap:5px;font-weight:600;">
-                          <span>${escapeHtml(seller.display_name || seller.username)}</span>
-                          ${seller.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
-                          ${renderTrustPill(seller, sellerStat)}
+                  ? (() => {
+                      const seen = formatLastSeen(seller.last_seen_at, seller.show_online_status);
+                      return `<button type="button" class="attached-lot" style="margin:0;" data-open-profile="${escapeHtml(seller.id)}">
+                        ${renderAvatar(seller, 42)}
+                        <div style="min-width:0;flex:1;">
+                          <div style="display:flex;align-items:center;gap:5px;font-weight:600;">
+                            <span>${escapeHtml(seller.display_name || seller.username)}</span>
+                            ${seller.verified ? `<span class="verified-badge">${icons.verified}</span>` : ''}
+                            ${renderTrustPill(seller, sellerStat)}
+                          </div>
+                          <div style="font-size:12px;color:var(--text-3);">@${escapeHtml(seller.username)}${seen ? ` · <span style="${seen === 'в сети' ? 'color:var(--ok);font-weight:600;' : ''}">${escapeHtml(seen)}</span>` : ''}</div>
                         </div>
-                        <div style="font-size:12px;color:var(--text-3);">@${escapeHtml(seller.username)}${isOnlineRecently(seller.last_seen_at, seller.show_online_status) ? ' · в сети' : ''}</div>
-                      </div>
-                      <span class="btn btn-secondary btn-sm">Профиль</span>
-                    </button>`
+                        <span class="btn btn-secondary btn-sm">Профиль</span>
+                      </button>`;
+                    })()
                   : ''
               }
 

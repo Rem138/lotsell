@@ -8,7 +8,7 @@ import {
   renderRichCaption,
   MessagePayload,
   parseListingSpecs,
-} from './config.js?v=14';
+} from './config.js?v=15';
 
 export const LS_MARK_SVG = `
 <svg class="brand-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -359,6 +359,21 @@ export function renderMessageBubble(msg, isOut, offerStatuses) {
           <a href="https://maps.google.com/?q=${encodeURIComponent(`${p.lat},${p.lon}`)}" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;">
             📍 ${escapeHtml(p.title)}
           </a>
+        `;
+        break;
+      case 'dealDone':
+        content = `
+          <div class="msg-payload-card" style="gap:6px;">
+            <div style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:13.5px;color:${isOut ? 'inherit' : 'var(--ok)'};">
+              <span>✓ Сделка проведена</span>
+            </div>
+            ${p.note ? `<div style="font-size:13px;opacity:.88;">${escapeHtml(p.note)}</div>` : ''}
+            ${
+              !isOut
+                ? `<button type="button" class="btn btn-secondary btn-sm" style="margin-top:2px;color:var(--text);background:var(--surface);" data-open-review="${escapeHtml(msg.sender_id)}">★ Оставить отзыв</button>`
+                : `<div style="font-size:11.5px;opacity:.75;">Покупатель теперь может оценить сделку</div>`
+            }
+          </div>
         `;
         break;
       case 'reply':

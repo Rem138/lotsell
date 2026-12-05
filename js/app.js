@@ -10,9 +10,11 @@ import {
   escapeHtml,
   MessagePayload,
   compressImageFile,
-} from './config.js?v=14';
-import { api } from './api.js?v=14';
-import { LS_MARK_SVG, icons, renderAvatar, renderTrustPill, renderMessageBubble } from './ui-components.js?v=14';
+  formatRuPhone,
+  verifyAutoIdentifiers,
+} from './config.js?v=15';
+import { api } from './api.js?v=15';
+import { LS_MARK_SVG, icons, renderAvatar, renderTrustPill, renderMessageBubble } from './ui-components.js?v=15';
 import {
   renderMarketView,
   renderClubView,
@@ -20,7 +22,7 @@ import {
   renderCommentsModal,
   renderStoryModal,
   renderLightboxModal,
-} from './views-market-club.js?v=14';
+} from './views-market-club.js?v=15';
 import {
   renderChatsView,
   renderProfileView,
@@ -36,7 +38,7 @@ import {
   renderCallModal,
   renderSettingsModal,
   renderSearchDrawer,
-} from './views-chats-profile.js?v=14';
+} from './views-chats-profile.js?v=15';
 
 const state = {
   tab: 'market', // 'market' | 'club' | 'chats' | 'profile'
@@ -142,6 +144,7 @@ const state = {
 let chatPollTimer = null;
 let chatsListPollTimer = null;
 let incomingCallPollTimer = null;
+let lastSeenTimer = null;
 let callPollTimer = null;
 let callDurationTimer = null;
 let callRingTimer = null;
@@ -1266,6 +1269,7 @@ function syncCreateFormDraft() {
     d.price = String(fd.get('price') ?? d.price);
     d.category = String(fd.get('category') ?? d.category);
     d.city = String(fd.get('city') ?? d.city);
+    d.phone = String(fd.get('contact_phone') ?? d.phone ?? '');
     d.group = String(fd.get('spec_group') ?? d.group ?? '');
     d.subcat = String(fd.get('spec_subcat') ?? d.subcat ?? '');
     const nextSpecs = { ...(d.specs || {}) };
@@ -1406,6 +1410,12 @@ async function loadAccountData(uid) {
     state.pendingFollowReqCount = notifRes.requests?.length || 0;
     ensureReviewStats([uid]).catch(() => {});
     api.updateLastSeen(uid).catch(() => {});
+    clearInterval(lastSeenTimer);
+    lastSeenTimer = setInterval(() => {
+      if (state.user?.id && !document.hidden) {
+        api.updateLastSeen(state.user.id).catch(() => {});
+      }
+    }, 60000);
     await loadChatsList();
     setupChatsListRealtime();
     setupIncomingCallPolling();
@@ -1713,6 +1723,8 @@ function stopRealtimeTimers() {
   chatsListPollTimer = null;
   clearInterval(incomingCallPollTimer);
   incomingCallPollTimer = null;
+  clearInterval(lastSeenTimer);
+  lastSeenTimer = null;
   cleanupCall(true);
 }
 
@@ -2507,11 +2519,89 @@ function bindEvents() {
       return;
     }
 
+    const revealPhoneBtn = t.closest('[data-reveal-phone]');
+    if (revealPhoneBtn) {
+      const box = revealPhoneBtn.closest('.phone-reveal-box');
+      if (box) {
+        const num = box.getAttribute('data-phone') || '';
+        const tel = box.getAttribute('data-tel') || num;
+        box.innerHTML = `<a class="phone-revealed-link" href="tel:${escapeHtml(tel)}">📞 ${escapeHtml(num)}</a><button type="button" class="btn-outline" style="height:30px;padding:0 10px;font-size:12px" data-copy-text="${escapeHtml(num)}">Копировать</button>`;
+        triggerHaptic('light');
+      }
+      return;
+    }
+
+    const copyTextBtn = t.closest('[data-copy-text]');
+    if (copyTextBtn) {
+      const txt = copyTextBtn.getAttribute('data-copy-text') || '';
+      if (txt && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(txt).then(() => showToast('Скопировано')).catch(() => {});
+      } else if (txt) {
+        showToast(txt);
+      }
+      triggerHaptic('light');
+      return;
+    }
+
+    const confirmDealBtn = t.closest('[data-confirm-deal-chat]');
+    if (confirmDealBtn) {
+      if (!requireAuth() || !state.activeChat) return;
+      const peer = state.profiles[state.activeChat.otherId];
+      const peerName = peer?.display_name || peer?.username || 'пользователем';
+      if (!confirm(`Подтвердить состоявшуюся сделку с ${peerName}? После этого покупатель сможет оставить проверенный отзыв.`)) return;
+      try {
+        const listing = state.activeChat.listingId ? state.listings.find((l) => String(l.id) === String(state.activeChat.listingId)) : null;
+        const msg = await api.sendMessage({
+          senderId: state.user.id,
+          receiverId: state.activeChat.otherId,
+          listingId: state.activeChat.listingId || null,
+          content: MessagePayload.encodeDealDone(listing?.title || ''),
+        });
+        state.chatMessages.push(msg);
+        renderView();
+        scrollChatToBottom();
+        triggerHaptic('success');
+        showToast('Сделка подтверждена');
+        loadChatsList().catch(() => {});
+      } catch (err) {
+        showToast(err.message || 'Не удалось подтвердить сделку');
+      }
+      return;
+    }
+
     const openReviewBtn = t.closest('[data-open-review]');
     if (openReviewBtn) {
       if (!requireAuth()) return;
-      state.offerModal = { mode: 'review', sellerId: openReviewBtn.getAttribute('data-open-review') };
+      const sellerId = openReviewBtn.getAttribute('data-open-review');
+      state.offerModal = {
+        mode: 'review',
+        sellerId,
+        checking: true,
+        rating: 5,
+        comment: '',
+      };
       renderModals();
+      api.checkCanReviewSeller(state.user.id, sellerId).then((res) => {
+        if (!state.offerModal || state.offerModal.mode !== 'review' || state.offerModal.sellerId !== sellerId) return;
+        if (!res.allowed) {
+          state.offerModal.checking = false;
+          state.offerModal.blockedReason = res.reason || 'Отзыв недоступен';
+          renderModals();
+          return;
+        }
+        state.offerModal.checking = false;
+        state.offerModal.verifiedDeal = Boolean(res.verifiedDeal);
+        state.offerModal.alreadyReviewed = Boolean(res.alreadyReviewed);
+        if (res.existingReview) {
+          state.offerModal.rating = Number(res.existingReview.rating) || 5;
+          state.offerModal.comment = res.existingReview.comment || '';
+        }
+        renderModals();
+      }).catch(() => {
+        if (!state.offerModal || state.offerModal.mode !== 'review' || state.offerModal.sellerId !== sellerId) return;
+        state.offerModal.checking = false;
+        renderModals();
+      });
       return;
     }
 
@@ -2588,6 +2678,7 @@ function bindEvents() {
             subcat: '',
             specs: {},
             city: state.myProfile?.city || 'Москва',
+            phone: '',
             description: '',
             photos: [],
           },
@@ -2621,6 +2712,7 @@ function bindEvents() {
           subcat: parsed.subcat || '',
           specs: parsed.rawMap || {},
           city: l.city,
+          phone: parsed.phone || '',
           description: l.description || '',
           photos: (l.photos || []).map((url) => ({ existingUrl: url, previewUrl: url })),
         },
@@ -2809,6 +2901,8 @@ function bindEvents() {
         else if (parsed.type === 'listing') snippet = `🏷 ${parsed.title}`;
         else if (parsed.type === 'offer') snippet = `💎 Предложение ${parsed.price} ₽`;
         else if (parsed.type === 'escrow') snippet = `🛡 Сделка ${parsed.price} ₽`;
+        else if (parsed.type === 'call') snippet = parsed.status === 'missed' ? '📞 Пропущенный звонок' : parsed.status === 'declined' ? '📞 Отклонённый звонок' : '📞 Звонок';
+        else if (parsed.type === 'dealDone') snippet = `🤝 Сделка подтверждена${parsed.note ? `: ${parsed.note}` : ''}`;
         const author = m.sender_id === state.user?.id
           ? (state.myProfile?.username || 'вы')
           : (state.activeChat.peer?.username || 'пользователь');
@@ -2919,6 +3013,22 @@ function bindEvents() {
         const inp = document.querySelector('[data-people-search="1"]');
         if (inp) { inp.focus(); const len = inp.value.length; inp.setSelectionRange(len, len); }
       }, 220);
+    } else if (t.name === 'spec_vin' || t.name === 'spec_plate') {
+      const form = t.closest('form');
+      const hint = document.getElementById('auto-verify-live-hint');
+      if (form && hint) {
+        const vinVal = form.querySelector('[name="spec_vin"]')?.value || '';
+        const plateVal = form.querySelector('[name="spec_plate"]')?.value || '';
+        const av = verifyAutoIdentifiers({ vin: vinVal, plate: plateVal });
+        const pills = [];
+        if (!av.plate.empty) {
+          pills.push(`<span class="vin-status-pill ${av.plate.ok ? 'ok' : 'bad'}">${escapeHtml(av.plate.message)}</span>`);
+        }
+        if (!av.vin.empty) {
+          pills.push(`<span class="vin-status-pill ${av.vin.ok ? 'ok' : 'bad'}">${escapeHtml(av.vin.message)}</span>`);
+        }
+        hint.innerHTML = pills.join(' ');
+      }
     }
   });
 
@@ -3217,6 +3327,8 @@ function bindEvents() {
       d.price = Number(fd.get('price')) || 0;
       d.category = String(fd.get('category') || 'Авто');
       d.city = String(fd.get('city') || '').trim();
+      const rawPhone = String(fd.get('contact_phone') || '').trim();
+      d.phone = rawPhone ? formatRuPhone(rawPhone) : '';
       d.group = String(fd.get('spec_group') || '').trim();
       d.subcat = String(fd.get('spec_subcat') || '').trim();
       const specObj = {};
@@ -3239,6 +3351,7 @@ function bindEvents() {
           group: d.group,
           subcat: d.subcat,
           specs: d.specs,
+          phone: d.phone,
         });
         const payload = {
           title: d.title,

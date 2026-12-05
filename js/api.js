@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY, generateUuid, parseListingSpecs } from './config.js?v=14';
+import { SUPABASE_URL, SUPABASE_KEY, generateUuid, parseListingSpecs } from './config.js?v=15';
 
 const SESSION_STORAGE_KEY = 'lotsell.sb.session.v1';
 
@@ -853,6 +853,57 @@ export const api = {
     const p = new URLSearchParams({ select: '*', seller_id: `eq.${sellerId}`, order: 'created_at.desc' });
     const { data } = await rest(`reviews?${p}`).catch(() => ({ data: [] }));
     return data || [];
+  },
+
+  async checkCanReviewSeller(myId, sellerId) {
+    if (!myId || !sellerId) return { allowed: false, reason: 'Войдите, чтобы оставить отзыв' };
+    if (String(myId).toLowerCase() === String(sellerId).toLowerCase()) {
+      return { allowed: false, reason: 'Нельзя оставить отзыв самому себе' };
+    }
+    const [existingRes, chatRes] = await Promise.all([
+      rest(`reviews?${new URLSearchParams({ select: 'id,rating,comment', seller_id: `eq.${sellerId}`, reviewer_id: `eq.${myId}`, limit: '1' })}`).catch(() => ({ data: [] })),
+      rest(`chats?${new URLSearchParams({
+        select: 'id,user1_id,user2_id',
+        or: `(and(user1_id.eq.${myId},user2_id.eq.${sellerId}),and(user1_id.eq.${sellerId},user2_id.eq.${myId}))`,
+        limit: '1',
+      })}`).catch(() => ({ data: [] })),
+    ]);
+
+    const existing = existingRes.data?.[0] || null;
+    const chat = chatRes.data?.[0] || null;
+    if (!chat) {
+      return {
+        allowed: false,
+        alreadyReviewed: Boolean(existing),
+        reason: 'Отзыв можно оставить только после сделки или переписки с этим продавцом в чате.',
+      };
+    }
+    const msgsRes = await rest(`messages?${new URLSearchParams({
+      select: 'id,sender_id,text',
+      chat_id: `eq.${chat.id}`,
+      limit: '100',
+    })}`).catch(() => ({ data: [] }));
+    const msgs = msgsRes.data || [];
+    const hasBuyerMsg = msgs.some((m) => String(m.sender_id).toLowerCase() === String(myId).toLowerCase());
+    const hasSellerReply = msgs.some((m) => String(m.sender_id).toLowerCase() === String(sellerId).toLowerCase());
+    const hasDealConfirmed = msgs.some((m) => {
+      const txt = String(m.text || '');
+      return txt.includes('[[deal_done:') || (txt.includes('[[offer_status:') && txt.includes('|accepted|'));
+    });
+
+    if (!hasDealConfirmed && !(hasBuyerMsg && hasSellerReply)) {
+      return {
+        allowed: false,
+        alreadyReviewed: Boolean(existing),
+        reason: 'Чтобы защитить рейтинг от накрутки, отзыв открывается после ответа продавца или подтверждения сделки в чате.',
+      };
+    }
+    return {
+      allowed: true,
+      alreadyReviewed: Boolean(existing),
+      existingReview: existing,
+      verifiedDeal: hasDealConfirmed,
+    };
   },
 
   async submitReview({ seller_id, reviewer_id, reviewer_name, reviewer_avatar, listing_title, rating, comment }) {

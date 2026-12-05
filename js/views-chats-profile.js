@@ -1,17 +1,19 @@
 import {
   POSTABLE_CATEGORIES,
   CATEGORY_SPECS,
+  RUSSIAN_CITIES,
   getGroupsForCategory,
   getSubcatsForGroup,
   parseListingSpecs,
+  verifyAutoIdentifiers,
   loadPrefs,
   escapeHtml,
   safeUrl,
   formatPrice,
   relativeTime,
-  isOnlineRecently,
+  formatLastSeen,
   MessagePayload,
-} from './config.js?v=14';
+} from './config.js?v=15';
 import {
   LS_MARK_SVG,
   icons,
@@ -20,7 +22,7 @@ import {
   renderListingCard,
   renderPostCard,
   renderMessageBubble,
-} from './ui-components.js?v=14';
+} from './ui-components.js?v=15';
 
 export function renderChatsView(state) {
   if (!state.user) {
@@ -123,12 +125,16 @@ export function renderChatsView(state) {
                     ${renderTrustPill(activeChat.peer)}
                   </div>
                   <div style="font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                    @${escapeHtml(activeChat.peer.username)}${isOnlineRecently(activeChat.peer.last_seen_at, activeChat.peer.show_online_status) ? ' · в сети' : ''}
+                    @${escapeHtml(activeChat.peer.username)}${(() => {
+                      const seen = formatLastSeen(activeChat.peer.last_seen_at, activeChat.peer.show_online_status);
+                      return seen ? ` · <span style="${seen === 'в сети' ? 'color:var(--ok);font-weight:600;' : ''}">${escapeHtml(seen)}</span>` : '';
+                    })()}
                   </div>
                 </div>
               </button>
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              <button type="button" class="btn btn-secondary btn-sm" data-confirm-deal-chat="1" title="Подтвердить сделку, чтобы покупатель мог оставить отзыв">✓ Сделка</button>
               <button type="button" class="icon-btn" style="width:34px;height:34px;" data-start-call="${escapeHtml(activeChat.peer.id)}" title="Аудиозвонок">${icons.phone}</button>
               <button type="button" class="btn btn-secondary btn-sm" data-open-profile="${escapeHtml(activeChat.peer.id)}">Профиль</button>
             </div>
@@ -243,7 +249,10 @@ export function renderProfileView(state) {
               @${escapeHtml(p.username)}
               ${p.seller_role ? ` · ${escapeHtml(p.seller_role)}` : ''}
               ${p.city ? ` · ${escapeHtml(p.city)}` : ''}
-              ${isOnlineRecently(p.last_seen_at, p.show_online_status) ? ` · <span style="color:var(--ok);">в сети</span>` : ''}
+              ${(() => {
+                const seen = formatLastSeen(p.last_seen_at, p.show_online_status);
+                return seen ? ` · <span style="${seen === 'в сети' ? 'color:var(--ok);font-weight:600;' : ''}">${escapeHtml(seen)}</span>` : '';
+              })()}
             </div>
             ${p.bio ? `<p style="margin:10px 0 0;font-size:14px;color:var(--text-2);max-width:60ch;white-space:pre-wrap;">${escapeHtml(p.bio)}</p>` : ''}
             <div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:8px;font-size:12.5px;color:var(--text-3);">
@@ -632,14 +641,21 @@ export function renderCreateModal(state) {
               <label class="field-label">Название</label>
               <input class="input" name="title" required value="${escapeHtml(d.title)}" placeholder="Например, Porsche 911 Carrera или Куртка Stone Island" />
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;">
               <div class="field">
                 <label class="field-label">Цена, ₽</label>
                 <input class="input" type="number" name="price" required min="1" value="${escapeHtml(d.price)}" />
               </div>
               <div class="field">
                 <label class="field-label">Город</label>
-                <input class="input" name="city" required value="${escapeHtml(d.city)}" placeholder="Москва" />
+                <input class="input" name="city" list="ru-cities-modal" required value="${escapeHtml(d.city)}" placeholder="Москва" />
+                <datalist id="ru-cities-modal">
+                  ${RUSSIAN_CITIES.map((c) => `<option value="${escapeHtml(c)}"></option>`).join('')}
+                </datalist>
+              </div>
+              <div class="field">
+                <label class="field-label">Телефон для связи (по желанию)</label>
+                <input class="input" type="tel" name="contact_phone" value="${escapeHtml(d.phone || '')}" placeholder="+7 (999) 123-45-67" />
               </div>
             </div>
 
@@ -700,6 +716,17 @@ export function renderCreateModal(state) {
                          })
                          .join('')}
                      </div>
+                     ${
+                       (cat === 'Авто' || cat === 'Мото')
+                         ? (() => {
+                             const chk = verifyAutoIdentifiers({ vin: specVals.vin || '', plate: specVals.plate || '' });
+                             const parts = [];
+                             if (!chk.plate.empty) parts.push(`${chk.plate.ok ? '✓' : '⚠️'} ${chk.plate.message}`);
+                             if (!chk.vin.empty) parts.push(`${chk.vin.ok ? '✓' : '⚠️'} ${chk.vin.message}`);
+                             return `<div id="auto-verify-live-hint" style="margin-top:6px;font-size:12px;color:var(--text-2);">${escapeHtml(parts.join(' · ') || 'Укажите гос. номер или 17-значный VIN — формат проверится автоматически')}</div>`;
+                           })()
+                         : ''
+                     }
                    </div>`
                 : ''
             }
@@ -804,7 +831,10 @@ export function renderEditProfileModal(state) {
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div class="field">
               <label class="field-label">Город</label>
-              <input class="input" name="city" value="${escapeHtml(d.city || '')}" />
+              <input class="input" name="city" list="ru-cities-profile" value="${escapeHtml(d.city || '')}" placeholder="Москва" />
+              <datalist id="ru-cities-profile">
+                ${RUSSIAN_CITIES.map((c) => `<option value="${escapeHtml(c)}"></option>`).join('')}
+              </datalist>
             </div>
             <div class="field">
               <label class="field-label">Роль / специализация</label>
@@ -856,23 +886,41 @@ export function renderOfferModal(state) {
         </div>
         ${
           om.mode === 'review'
-            ? `<form class="modal-body" data-submit-review="${escapeHtml(om.sellerId)}">
-                 <div class="field">
-                   <label class="field-label">Оценка (1–5)</label>
-                   <select class="select" name="rating">
-                     <option value="5">5 — Отлично</option>
-                     <option value="4">4 — Хорошо</option>
-                     <option value="3">3 — Нормально</option>
-                     <option value="2">2 — Плохо</option>
-                     <option value="1">1 — Проблема</option>
-                   </select>
-                 </div>
-                 <div class="field">
-                   <label class="field-label">Комментарий</label>
-                   <textarea class="textarea" name="comment" required placeholder="Как прошла сделка или общение…"></textarea>
-                 </div>
-                 <button type="submit" class="btn btn-primary" style="width:100%;">Опубликовать отзыв</button>
-               </form>`
+            ? om.blockedReason
+              ? `<div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
+                   <div style="padding:14px;border-radius:12px;background:var(--surface-elevated);border:1px solid var(--border);font-size:13.5px;line-height:1.45;">
+                     <strong>Отзыв доступен после сделки</strong>
+                     <div style="margin-top:6px;color:var(--text-2);">${escapeHtml(om.blockedReason)}</div>
+                   </div>
+                   <button type="button" class="btn btn-primary" style="width:100%;" data-message-user="${escapeHtml(om.sellerId)}">Написать продавцу в чат</button>
+                 </div>`
+              : `<form class="modal-body" data-submit-review="${escapeHtml(om.sellerId)}">
+                   ${
+                     om.verifiedDeal
+                       ? `<div style="margin-bottom:12px;padding:8px 12px;border-radius:10px;background:var(--ok-soft);color:var(--ok);font-size:12.5px;font-weight:600;">✓ Сделка с продавцом подтверждена</div>`
+                       : ''
+                   }
+                   ${
+                     om.alreadyReviewed
+                       ? `<div style="margin-bottom:12px;font-size:12.5px;color:var(--text-3);">Вы уже оценивали этого продавца — можно обновить свой отзыв (1 человек = 1 отзыв).</div>`
+                       : ''
+                   }
+                   <div class="field">
+                     <label class="field-label">Оценка (1–5)</label>
+                     <select class="select" name="rating">
+                       <option value="5" ${om.existingReview?.rating === 5 ? 'selected' : ''}>5 — Отлично</option>
+                       <option value="4" ${om.existingReview?.rating === 4 ? 'selected' : ''}>4 — Хорошо</option>
+                       <option value="3" ${om.existingReview?.rating === 3 ? 'selected' : ''}>3 — Нормально</option>
+                       <option value="2" ${om.existingReview?.rating === 2 ? 'selected' : ''}>2 — Плохо</option>
+                       <option value="1" ${om.existingReview?.rating === 1 ? 'selected' : ''}>1 — Проблема</option>
+                     </select>
+                   </div>
+                   <div class="field">
+                     <label class="field-label">Комментарий</label>
+                     <textarea class="textarea" name="comment" required placeholder="Как прошла сделка или общение…">${escapeHtml(om.existingReview?.comment || '')}</textarea>
+                   </div>
+                   <button type="submit" class="btn btn-primary" style="width:100%;">${om.alreadyReviewed ? 'Обновить отзыв' : 'Опубликовать отзыв'}</button>
+                 </form>`
             : `<form class="modal-body" data-submit-offer="${escapeHtml(om.listing.id)}">
                  <div style="font-size:13.5px;color:var(--text-2);margin-bottom:12px;">
                    Лот: <strong>${escapeHtml(om.listing.title)}</strong> (${formatPrice(om.listing.price)})

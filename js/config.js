@@ -4,6 +4,138 @@ export const SUPABASE_KEY = 'sb_publishable_xEhR4y8xup9GgPg7lKBC7A_ga4rYMEM';
 export const CATEGORIES = ['Все', 'Авто', 'Мото', 'Запчасти', 'Техника', 'Одежда', 'Аксессуары'];
 export const POSTABLE_CATEGORIES = CATEGORIES.slice(1);
 
+export const CAR_BRANDS = [
+  'LADA (ВАЗ)', 'Audi', 'BMW', 'BYD', 'Cadillac', 'Changan', 'Chery', 'Chevrolet',
+  'Citroen', 'Datsun', 'Dodge', 'Exeed', 'Ferrari', 'Ford', 'GAC', 'Geely',
+  'Genesis', 'Haval', 'Honda', 'Hyundai', 'Infiniti', 'Jaguar', 'Jeep', 'Jetour',
+  'Kia', 'Lamborghini', 'Land Rover', 'Lexus', 'LiXiang', 'Mazda', 'Mercedes-Benz',
+  'MINI', 'Mitsubishi', 'Nissan', 'Omoda', 'Opel', 'Peugeot', 'Porsche', 'RAM',
+  'Renault', 'Rolls-Royce', 'Skoda', 'Subaru', 'Suzuki', 'Tank', 'Tesla', 'Toyota',
+  'Volkswagen', 'Volvo', 'Voyah', 'Zeekr', 'ГАЗ', 'Москвич', 'УАЗ', 'Другая марка',
+];
+
+export const RUSSIAN_CITIES = [
+  'Москва', 'Санкт-Петербург', 'Новосибирск', 'Екатеринбург', 'Казань',
+  'Нижний Новгород', 'Красноярск', 'Челябинск', 'Самара', 'Уфа',
+  'Ростов-на-Дону', 'Краснодар', 'Омск', 'Воронеж', 'Пермь',
+  'Волгоград', 'Саратов', 'Тюмень', 'Тольятти', 'Барнаул',
+  'Ижевск', 'Махачкала', 'Хабаровск', 'Ульяновск', 'Иркутск',
+  'Владивосток', 'Ярославль', 'Севастополь', 'Ставрополь', 'Оренбург',
+  'Томск', 'Кемерово', 'Новокузнецк', 'Рязань', 'Набережные Челны',
+  'Астрахань', 'Пенза', 'Киров', 'Липецк', 'Балашиха',
+  'Чебоксары', 'Калининград', 'Тула', 'Курск', 'Сочи',
+  'Улан-Удэ', 'Тверь', 'Магнитогорск', 'Сургут', 'Брянск',
+  'Иваново', 'Якутск', 'Владимир', 'Симферополь', 'Белгород',
+  'Нижний Тагил', 'Калуга', 'Чита', 'Грозный', 'Волжский',
+  'Смоленск', 'Подольск', 'Саранск', 'Вологда', 'Курган',
+  'Череповец', 'Орёл', 'Архангельск', 'Владикавказ', 'Нижневартовск',
+  'Йошкар-Ола', 'Мурманск', 'Кострома', 'Тамбов', 'Нальчик',
+  'Стерлитамак', 'Петрозаводск', 'Химки', 'Нижнекамск', 'Новороссийск',
+  'Южно-Сахалинск', 'Петропавловск-Камчатский',
+];
+
+export function formatRuPhone(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const digits = s.replace(/\D/g, '');
+  if (!digits) return '';
+  let d = digits;
+  if (d.length === 11 && (d[0] === '8' || d[0] === '7')) {
+    d = `7${d.slice(1)}`;
+    return `+7 (${d.slice(1, 4)}) ${d.slice(4, 7)}-${d.slice(7, 9)}-${d.slice(9, 11)}`;
+  }
+  if (d.length === 10) {
+    return `+7 (${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6, 8)}-${d.slice(8, 10)}`;
+  }
+  return s.startsWith('+') ? s : `+${d}`;
+}
+
+const VIN_TRANSLIT = {
+  A: 1, B: 2, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8,
+  J: 1, K: 2, L: 3, M: 4, N: 5, P: 7, R: 9,
+  S: 2, T: 3, U: 4, V: 5, W: 6, X: 7, Y: 8, Z: 9,
+  '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9,
+};
+const VIN_WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+
+export function validateVin(rawVin) {
+  const clean = String(rawVin || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!clean) return { empty: true, ok: false, level: 'none', normalized: '', message: '' };
+  if (clean.length !== 17 || /[IOQ]/.test(clean) || !/^[A-HJ-NPR-Z0-9]{17}$/.test(clean)) {
+    return {
+      empty: false,
+      ok: false,
+      level: 'invalid',
+      normalized: clean,
+      message: 'VIN должен содержать 17 латинских символов без I, O, Q',
+    };
+  }
+  let sum = 0;
+  for (let i = 0; i < 17; i += 1) {
+    sum += (VIN_TRANSLIT[clean[i]] ?? 0) * VIN_WEIGHTS[i];
+  }
+  const rem = sum % 11;
+  const expected = rem === 10 ? 'X' : String(rem);
+  const checkMatched = clean[8] === expected;
+  return {
+    empty: false,
+    ok: true,
+    level: checkMatched ? 'verified' : 'format_ok',
+    normalized: clean,
+    message: checkMatched
+      ? 'VIN подтверждён (контрольный разряд ISO 3779)'
+      : 'Формат VIN корректный (17 знаков)',
+  };
+}
+
+const PLATE_LAT_TO_CYR = {
+  A: 'А', B: 'В', E: 'Е', K: 'К', M: 'М', H: 'Н',
+  O: 'О', P: 'Р', C: 'С', T: 'Т', Y: 'У', X: 'Х',
+};
+
+export function validateRuPlate(rawPlate) {
+  const raw = String(rawPlate || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!raw) return { empty: true, ok: false, normalized: '', formatted: '', region: '', message: '' };
+  const norm = raw.split('').map((ch) => PLATE_LAT_TO_CYR[ch] || ch).join('').replace(/[^АВЕКМНОРСТУХ0-9]/g, '');
+  const stdMatch = norm.match(/^([АВЕКМНОРСТУХ])(\d{3})([АВЕКМНОРСТУХ]{2})(\d{2,3})$/);
+  if (stdMatch) {
+    return {
+      empty: false,
+      ok: true,
+      normalized: norm,
+      formatted: `${stdMatch[1]} ${stdMatch[2]} ${stdMatch[3]} · ${stdMatch[4]}`,
+      region: stdMatch[4],
+      message: `Гос. номер РФ подтверждён (рег. ${stdMatch[4]})`,
+    };
+  }
+  const motoMatch = norm.match(/^(\d{4})([АВЕКМНОРСТУХ]{2})(\d{2,3})$/);
+  if (motoMatch) {
+    return {
+      empty: false,
+      ok: true,
+      normalized: norm,
+      formatted: `${motoMatch[1]} ${motoMatch[2]} · ${motoMatch[3]}`,
+      region: motoMatch[3],
+      message: `Мото гос. номер РФ подтверждён (рег. ${motoMatch[3]})`,
+    };
+  }
+  return {
+    empty: false,
+    ok: false,
+    normalized: norm,
+    formatted: norm,
+    region: '',
+    message: 'Проверьте формат номера РФ (например, А123ВС77)',
+  };
+}
+
+export function verifyAutoIdentifiers({ vin = '', plate = '' } = {}) {
+  return {
+    vin: validateVin(vin),
+    plate: validateRuPlate(plate),
+  };
+}
+
 export const CATALOG_TREE = {
   'Авто': {
     'Легковые': ['Седаны и лифтбеки', 'Купе и спорткары', 'Кроссоверы и внедорожники', 'Универсалы и хэтчбеки', 'Классика и янгтаймеры'],
@@ -42,13 +174,15 @@ export const CATALOG_TREE = {
 
 export const CATEGORY_SPECS = {
   'Авто': [
-    { key: 'brand', label: 'Марка и модель', placeholder: 'Porsche 911 Carrera S' },
+    { key: 'brand', label: 'Марка', options: ['', ...CAR_BRANDS] },
+    { key: 'model', label: 'Модель / Комплектация', placeholder: '911 Carrera S / M5 F90' },
     { key: 'year', label: 'Год выпуска', placeholder: '2021' },
     { key: 'mileage', label: 'Пробег, км', placeholder: '34 000' },
     { key: 'engine', label: 'Двигатель', placeholder: '3.0 л · 450 л.с.' },
     { key: 'transmission', label: 'Коробка (КПП)', options: ['', 'Автомат', 'Робот', 'Механика', 'Вариатор'] },
     { key: 'drive', label: 'Привод', options: ['', 'Полный', 'Задний', 'Передний'] },
-    { key: 'vin', label: 'VIN / Кузов', placeholder: 'WP0AB2A9...' },
+    { key: 'plate', label: 'Гос. номер РФ', placeholder: 'А123ВС77' },
+    { key: 'vin', label: 'VIN / Кузов (17 знаков)', placeholder: 'WP0AB2A9...' },
     { key: 'condition', label: 'Состояние', options: ['', 'Как новый', 'Отличное', 'Хорошее', 'Требует внимания'] },
   ],
   'Мото': [
@@ -122,7 +256,7 @@ export function specialLabel(category) {
   }
 }
 
-export function encodeListingSpecs({ group = '', subcat = '', specs = {} } = {}) {
+export function encodeListingSpecs({ group = '', subcat = '', phone = '', specs = {} } = {}) {
   const cleanSpecs = {};
   for (const [k, val] of Object.entries(specs || {})) {
     const v = String(val || '').trim();
@@ -130,14 +264,17 @@ export function encodeListingSpecs({ group = '', subcat = '', specs = {} } = {})
   }
   const g = String(group || '').trim();
   const s = String(subcat || '').trim();
-  if (!g && !s && !Object.keys(cleanSpecs).length) return null;
-  return `LS2::${JSON.stringify({ g, s, v: cleanSpecs })}`;
+  const p = formatRuPhone(phone);
+  if (!g && !s && !p && !Object.keys(cleanSpecs).length) return null;
+  const payload = { g, s, v: cleanSpecs };
+  if (p) payload.p = p;
+  return `LS2::${JSON.stringify(payload)}`;
 }
 
 export function parseListingSpecs(listing) {
   const raw = String(listing?.special_field || '').trim();
   const cat = listing?.category || '';
-  if (!raw) return { group: '', subcat: '', specs: [], rawMap: {} };
+  if (!raw) return { group: '', subcat: '', phone: '', specs: [], rawMap: {} };
 
   if (raw.startsWith('LS2::')) {
     try {
@@ -160,6 +297,7 @@ export function parseListingSpecs(listing) {
       return {
         group: String(obj?.g || ''),
         subcat: String(obj?.s || ''),
+        phone: formatRuPhone(obj?.p || ''),
         specs,
         rawMap,
       };
@@ -169,6 +307,7 @@ export function parseListingSpecs(listing) {
   return {
     group: '',
     subcat: '',
+    phone: '',
     specs: [{ key: 'legacy', label: specialLabel(cat), value: raw }],
     rawMap: { legacy: raw },
   };
@@ -271,7 +410,29 @@ export function isOnlineRecently(lastSeenAt, showOnline = true) {
   if (!lastSeenAt || showOnline === false) return false;
   const dt = new Date(lastSeenAt);
   if (Number.isNaN(dt.getTime())) return false;
-  return (Date.now() - dt.getTime()) < 180_000;
+  return (Date.now() - dt.getTime()) < 240_000;
+}
+
+export function formatLastSeen(lastSeenAt, showOnline = true) {
+  if (showOnline === false) return 'был(а) недавно';
+  if (!lastSeenAt) return '';
+  const dt = new Date(lastSeenAt);
+  if (Number.isNaN(dt.getTime())) return '';
+  const diffSec = Math.max(0, (Date.now() - dt.getTime()) / 1000);
+  if (diffSec < 240) return 'в сети';
+  if (diffSec < 3600) return `был(а) ${Math.max(1, Math.floor(diffSec / 60))} мин назад`;
+
+  const now = new Date();
+  const timeStr = dt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  if (dt.toDateString() === now.toDateString()) {
+    return `был(а) сегодня в ${timeStr}`;
+  }
+  const yest = new Date(now);
+  yest.setDate(now.getDate() - 1);
+  if (dt.toDateString() === yest.toDateString()) {
+    return `был(а) вчера в ${timeStr}`;
+  }
+  return `был(а) ${dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}`;
 }
 
 export function renderRichCaption(text) {
@@ -335,6 +496,10 @@ export const MessagePayload = {
       : '📞 Пропущенный звонок';
     return `${label} [[call:${status}|${d}]]`;
   },
+  encodeDealDone(note = '') {
+    const n = sanitizePayloadPart(note);
+    return `✓ Сделка проведена${n ? `: ${n}` : ''} [[deal_done:${n}]]`;
+  },
   parse(raw) {
     if (!raw) return { type: 'text', text: '' };
     const s = String(raw);
@@ -391,6 +556,11 @@ export const MessagePayload = {
       return { type: 'call', status: status || 'ended', duration: Number(duration) || 0 };
     }
 
+    const dealDone = extract('deal_done:');
+    if (dealDone !== null) {
+      return { type: 'dealDone', note: dealDone || '' };
+    }
+
     const replyIdx = s.indexOf('[[reply:');
     if (replyIdx !== -1) {
       const end = s.indexOf(']]', replyIdx);
@@ -423,6 +593,8 @@ export const MessagePayload = {
         if (parsed.status === 'declined') return '📞 Звонок отклонён';
         return d > 0 ? `📞 Аудиозвонок · ${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')}` : '📞 Пропущенный звонок';
       }
+      case 'dealDone':
+        return parsed.note ? `🤝 Сделка: ${parsed.note}` : '🤝 Сделка подтверждена';
       case 'forwarded': return `↪︎ ${parsed.body || 'Пересланное сообщение'}`;
       case 'reply': return parsed.body || parsed.snippet;
       default: return parsed.text || 'Нет сообщений';
